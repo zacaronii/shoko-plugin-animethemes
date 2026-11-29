@@ -30,7 +30,7 @@ internal static class ThemesPage
           textarea { min-height: 2.6em; }
           .series { border-top: 1px solid var(--line); padding: 8px 0; }
           .series:first-child { border-top: 0; }
-          .series summary { cursor: pointer; }
+          .series summary, #settingsBox > summary { cursor: pointer; }
           .chip { display: inline-block; font-size: 0.85em; padding: 0 8px; border-radius: 10px; border: 1px solid var(--line); margin-left: 6px; }
           .chip.fetch { border-color: var(--accent); color: var(--accent); } .chip.owned { border-color: var(--ok); color: var(--ok); }
           table { border-collapse: collapse; width: 100%; font-size: 0.93em; margin-top: 6px; }
@@ -70,7 +70,8 @@ internal static class ThemesPage
           </div>
 
           <form class="card" id="settings">
-            <h2>Settings</h2>
+            <details id="settingsBox" open>
+            <summary><strong>Settings</strong> <span id="settingsSummary" class="muted"></span></summary>
             <div class="grid">
               <div>
                 <label class="check"><input type="checkbox" id="Enabled"> Enabled: scans may download</label>
@@ -102,6 +103,7 @@ internal static class ThemesPage
             </details>
             <button type="submit" class="primary">Save</button> <span id="saved" class="ok" hidden>Saved.</span>
             <p id="extNote" class="warn" hidden></p>
+            </details>
           </form>
 
           <div class="card">
@@ -195,7 +197,13 @@ internal static class ThemesPage
             $("MaxFetchesPerScan").value = g(s, "MaxFetchesPerScan");
             $("SecondsBetweenDownloads").value = g(s, "SecondsBetweenDownloads");
             $("audioNote").hidden = !$("AudioOnly").checked;
+            var folder = (folders || []).filter(function (f) { return String(g(f, "ID")) === String(g(s, "DropFolderID") || 0); })[0];
+            $("settingsSummary").textContent = (g(s, "Enabled") ? "On" : "Off") + " · " + (g(s, "DryRun") ? "dry run" : "fetching") +
+              " · " + (folder ? g(folder, "Name") : "automatic drop folder") + (g(s, "LocalCollectionPath") ? " · local collection set" : "") + " (click to change)";
+            var configured = g(s, "Enabled") || g(s, "DropFolderID") || g(s, "LocalCollectionPath");
+            if (!settingsShownOnce) { $("settingsBox").open = !configured; settingsShownOnce = true; }
           }
+          var settingsShownOnce = false;
           function readForm() {
             var body = {};
             checks.forEach(function (k) { body[k] = $(k).checked; });

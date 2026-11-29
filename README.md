@@ -118,11 +118,15 @@ tells qBittorrent to fetch only those files.
 
 1. **Why**: AnimeThemes asks bulk users to take its backup torrent, posted in
    its Discord, rather than hundreds of downloads from the site.
-2. Get the `.torrent` there.
+2. Get the `.torrent` there. If its links are broken, the same snapshots are
+   posted on nyaa.si as *AnimeThemes.moe - OP/ED Collection Video Backup
+   [date]*: take the newest **Video** one (the Audio one is only for audio-only
+   mode).
 3. Add it to qBittorrent **paused** (untick *Start torrent*), saving into a
    folder Shoko can read.
-4. Set **Local AnimeThemes collection** on the plugin page to that folder (as
-   Shoko sees it) and save.
+4. On the plugin page, open **Settings**, then the collapsed **More** section,
+   set **Local AnimeThemes collection** to that folder (as Shoko sees it; the
+   folder may need adding to Shoko's container, read-only is enough) and save.
 5. Run a dry-run scan, then **Export the files I need**: it shows the count
    and total size and links the list (`.txt`, one AnimeThemes file name per
    line; `.tsv` adds sizes). The links carry a single-use token valid for a
@@ -137,6 +141,10 @@ tells qBittorrent to fetch only those files.
    It sets every file of the torrent to *do not download* and then the
    listed ones to normal priority, and reports matched, missing and left-out
    counts and the size selected. It never deletes anything.
+   qBittorrent then shows more to download than the list's size: a torrent
+   is fetched in pieces, and a piece holding the edge of a wanted file also
+   holds the edge of its neighbour, so those partial neighbours come along.
+   They're never seeded as whole files and can be ignored.
 7. Resume the torrent (or run the script again with `--resume`) and wait.
 8. Turn **Dry run** off (and **Enabled** on) and scan: each file found in the
    folder by name and size is copied instead of downloaded, with no per-scan
