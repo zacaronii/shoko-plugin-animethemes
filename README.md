@@ -12,6 +12,49 @@ nothing is ever overwritten, and a scan is a dry run until you say otherwise.
 
 SPDX-License-Identifier: GPL-3.0-only
 
+> **Early release.** This plugin is new. It starts off and in dry run: with
+> **Enabled** off a scan downloads nothing, and with **Dry run** on it only
+> lists what it would fetch. Press **Scan library** and check the **Report**
+> before you turn dry run off. Issues are welcome on
+> [GitHub](https://github.com/zacaronii/shoko-plugin-animethemes/issues).
+
+## Installing
+
+### From Shoko's plugin repositories
+
+1. In Shoko's Web UI, open **Settings → Plugin Management → Repositories**
+   and add:
+
+   ```
+   https://raw.githubusercontent.com/zacaronii/shoko-plugin-animethemes/metadata/manifest.json
+   ```
+
+2. Browse the plugins, find **AnimeThemes** and install it. New releases are
+   offered there as updates.
+3. Restart Shoko. The log lists `Initialized plugin "AnimeThemes"`.
+
+### By hand
+
+1. Download `AnimeThemes-v<version>-any.zip` from the
+   [releases](https://github.com/zacaronii/shoko-plugin-animethemes/releases), or build the
+   plugin (see [Building](#building)).
+2. Stop Shoko.
+3. Unzip the release, or copy the contents of `out/linux-x64/`, into Shoko's
+   data folder under `plugins/AnimeThemes/`. For the Docker image, this is
+   `/home/shoko/.shoko/Shoko.CLI/plugins/AnimeThemes/`.
+4. Start Shoko. The log lists `Initialized plugin "AnimeThemes"`.
+
+### Then
+
+1. In **Settings → Import**, add `.webm` to the video extensions; Shoko's
+   default list does not have it, and the page warns until it does.
+2. In **Settings → Hashing & Release**, enable the **AnimeThemes** release
+   provider. It answers only for the plugin's own files, so it can stay
+   first; then AniDB is never asked about files it cannot know.
+3. Open **Settings → Plugins → AnimeThemes**, check the drop folder, and press
+   **Scan library**. Read the report. When it looks right, turn **Enabled**
+   on and **Dry run** off.
+
 ## How it works
 
 1. **Find the anime.** For each Shoko series, the plugin asks AnimeThemes
@@ -253,21 +296,37 @@ host paths.
 The tests never contact AnimeThemes: a fake HTTP handler stands in for the
 API and the file hosts, and a fake library stands in for Shoko.
 
-## Installing
+## Releasing
 
-1. Stop Shoko.
-2. Copy the contents of `out/linux-x64/` into Shoko's data folder, under
-   `plugins/AnimeThemes/`. For the Docker image, this is
-   `/home/shoko/.shoko/Shoko.CLI/plugins/AnimeThemes/`.
-3. Start Shoko. The log lists `Initialized plugin "AnimeThemes"`.
-4. In **Settings → Import**, add `.webm` to the video extensions; Shoko's
-   default list does not have it, and the page warns until it does.
-5. In **Settings → Hashing & Release**, enable the **AnimeThemes** release
-   provider. It answers only for the plugin's own files, so it can stay
-   first; then AniDB is never asked about files it cannot know.
-6. Open **Settings → Plugins → AnimeThemes**, check the drop folder, and press
-   **Scan library**. Read the report. When it looks right, turn **Enabled**
-   on and **Dry run** off.
+Pushing a tag `v<version>` runs `.github/workflows/release.yml`. It checks
+that the tag matches `<Version>` in `Directory.Build.props` and is on `main`,
+builds and tests, packs the plugin with `shoko-build` (pinned in
+`.config/dotnet-tools.json`), creates the GitHub release with the zip, and
+writes the release entry (download URL, sha256 checksum, sizes) into
+`manifest.json` on the `metadata` branch, the repository URL above. The
+`manifest.json` on `main` is only a stub; the workflow never commits to
+`main`. The release notes are the annotated tag's message, else the version's entry under "Changes" in this README.
+
+```sh
+git tag -a v1.2.3 -m "What changed"   # after bumping <Version> and merging
+git push origin v1.2.3
+```
+
+The `metadata` branch is seeded once by hand, with the plugin's identity
+and no releases; the workflow stops before building if it is missing.
+
+To try the packaging without publishing anything (.NET 10 SDK):
+
+```sh
+dotnet tool restore
+mkdir -p out/proof && cp manifest.json out/proof/
+cd source/Shoko.Plugin.AnimeThemes
+dotnet shoko-build -c Release --channel Stable \
+  --tag "v$(dotnet msbuild -getProperty:Version -nologo)" \
+  --manifest ../../out/proof/manifest.json \
+  --output '../../out/proof/AnimeThemes-{tag}-{runtime}.zip' \
+  --url 'https://example.invalid/{tag}/AnimeThemes-{tag}-{runtime}.zip'
+```
 
 ## License
 
