@@ -118,10 +118,16 @@ tells qBittorrent to fetch only those files.
 
 1. **Why**: AnimeThemes asks bulk users to take its backup torrent, posted in
    its Discord, rather than hundreds of downloads from the site.
-2. Get the `.torrent` there. If its links are broken, the same snapshots are
-   posted on nyaa.si as *AnimeThemes.moe - OP/ED Collection Video Backup
-   [date]*: take the newest **Video** one (the Audio one is only for audio-only
-   mode).
+2. Get the `.torrent`. Where to look, in order:
+   - **AnimeThemes' Discord** (linked from their FAQ at animethemes.moe/about/faq,
+     section "Backup Torrent"): the official place, updated about quarterly.
+   - **If the Discord's file or link doesn't work** (it has been broken at times;
+     their own chat then sends people to the public tracker), the same snapshots
+     are posted on **nyaa.si**. Search there for the exact title
+     *AnimeThemes.moe - OP/ED Collection Video Backup* and take the newest dated
+     **Video** one, not the Audio one (that is only for audio-only mode).
+   - It's one large snapshot of their whole collection (hundreds of GB); step 6
+     downloads only the files your library needs.
 3. Add it to qBittorrent **paused** (untick *Start torrent*), saving into a
    folder Shoko can read.
 4. On the plugin page, open **Settings**, then the collapsed **More** section,
