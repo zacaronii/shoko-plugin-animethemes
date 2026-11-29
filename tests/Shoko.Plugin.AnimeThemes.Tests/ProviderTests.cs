@@ -52,7 +52,7 @@ public class ProviderTests
     {
         var ledger = new ThemeLedger(null);
         ledger.Add(Entry());
-        var release = await Provider(ledger).GetReleaseInfoForVideo(new ReleaseInfoContext { Video = Video(7, 1234, "ABC", "/drop/AnimeThemes/show-OP1.webm"), IsAutomatic = true }, default);
+        var release = await Provider(ledger).GetReleaseInfoForVideo(new ReleaseInfoContext { Video = Video(7, 1234, "ABC", "/drop/AnimeThemes/show-OP1.webm"), IsAutomatic = true }, TestContext.Current.CancellationToken);
 
         Assert.NotNull(release);
         var xref = Assert.Single(release!.CrossReferences);
@@ -72,7 +72,7 @@ public class ProviderTests
         var e = Entry();
         e.Ed2k = "ABC";
         ledger.Add(e);
-        var release = await Provider(ledger).GetReleaseInfoForVideo(new ReleaseInfoContext { Video = Video(7, 1234, "abc", "/anime/Show/Show - Opening.webm"), IsAutomatic = true }, default);
+        var release = await Provider(ledger).GetReleaseInfoForVideo(new ReleaseInfoContext { Video = Video(7, 1234, "abc", "/anime/Show/Show - Opening.webm"), IsAutomatic = true }, TestContext.Current.CancellationToken);
         Assert.NotNull(release);
     }
 
@@ -83,9 +83,9 @@ public class ProviderTests
         ledger.Add(Entry());
         var provider = Provider(ledger);
 
-        Assert.Null(await provider.GetReleaseInfoForVideo(new ReleaseInfoContext { Video = Video(8, 1234, "DEF", "/anime/Show/[Group] Show - NCOP1.mkv"), IsAutomatic = true }, default));
+        Assert.Null(await provider.GetReleaseInfoForVideo(new ReleaseInfoContext { Video = Video(8, 1234, "DEF", "/anime/Show/[Group] Show - NCOP1.mkv"), IsAutomatic = true }, TestContext.Current.CancellationToken));
         // Same path, other size: not the plugin's file.
-        Assert.Null(await provider.GetReleaseInfoForVideo(new ReleaseInfoContext { Video = Video(9, 999, "DEF", "/drop/AnimeThemes/show-OP1.webm"), IsAutomatic = true }, default));
+        Assert.Null(await provider.GetReleaseInfoForVideo(new ReleaseInfoContext { Video = Video(9, 999, "DEF", "/drop/AnimeThemes/show-OP1.webm"), IsAutomatic = true }, TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -95,10 +95,10 @@ public class ProviderTests
         ledger.Add(Entry());
         var provider = Provider(ledger);
 
-        var release = await provider.GetReleaseInfoById("animethemes://42/100-1001", default);
+        var release = await provider.GetReleaseInfoById("animethemes://42/100-1001", TestContext.Current.CancellationToken);
         Assert.Equal(1001, release!.CrossReferences.Single().AnidbEpisodeID);
-        Assert.Null(await provider.GetReleaseInfoById("other://100-1001", default));
-        Assert.Null(await provider.GetReleaseInfoById("animethemes://garbage", default));
+        Assert.Null(await provider.GetReleaseInfoById("other://100-1001", TestContext.Current.CancellationToken));
+        Assert.Null(await provider.GetReleaseInfoById("animethemes://garbage", TestContext.Current.CancellationToken));
     }
 
     [Fact]

@@ -67,7 +67,7 @@ public class ScanTests
         var entry = h.Ledger.FindBySlot(100, new(ThemeKind.OP, 1))!;
         Assert.Equal(1001, entry.AnidbEpisodeID);
         Assert.Equal(new FileInfo(op).Length, entry.Size);
-        Assert.Equal(await ThemeLedger.HashFile(op, default), entry.Sha256);
+        Assert.Equal(await ThemeLedger.HashFile(op, TestContext.Current.CancellationToken), entry.Sha256);
         Assert.True(entry.Creditless);
         Assert.Empty(Directory.EnumerateFiles(h.Library.Drop, "*.part", SearchOption.AllDirectories));
         // One pause between the two downloads, none after the last.
