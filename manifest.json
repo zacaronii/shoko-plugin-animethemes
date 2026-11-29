@@ -1,0 +1,18 @@
+{
+  "$schema": "https://raw.githubusercontent.com/ShokoAnime/ShokoServer/master/Shoko.BuildTools/manifest.schema.json",
+  "id": "914b37ee-aaec-517e-9f1e-5fd6b2e31653",
+  "name": "AnimeThemes",
+  "overview": "Fills in the openings and endings your library lacks with videos from AnimeThemes.moe, linked to AniDB's credits entries. Never replaces, hides or duplicates your own creditless OP/ED files. Dry run by default.",
+  "namespace": "animethemes",
+  "authors": "zacaronii",
+  "repository_url": "https://github.com/zacaronii/shoko-plugin-animethemes",
+  "tags": [
+    "service-registration",
+    "animethemes",
+    "opening",
+    "ending",
+    "credits",
+    "release-provider"
+  ],
+  "releases": []
+}
