@@ -58,6 +58,17 @@ internal static class ThemesPage
             <p id="ledger" class="muted"></p>
           </div>
 
+          <div class="card">
+            <h2>Big first fill (AnimeThemes torrent)</h2>
+            <p class="muted">For hundreds of themes, AnimeThemes asks you to use its backup torrent. Export the exact file names the plan needs, select only those in your torrent client (see <code>scripts/qbittorrent-select.py</code>), save into the folder set as Local AnimeThemes collection, and the next scan copies from there.</p>
+            <button id="export">Export the files I need</button>
+            <p id="exportMessage" class="muted" hidden></p>
+            <div id="exportBox" hidden>
+              <p><a id="exportTxt" target="_blank" rel="noopener">Download the list (.txt)</a> · <a id="exportTsv" target="_blank" rel="noopener">with sizes (.tsv)</a> · <button id="exportCopy" type="button">Copy list</button></p>
+              <textarea id="exportText" rows="8" readonly hidden></textarea>
+            </div>
+          </div>
+
           <form class="card" id="settings">
             <h2>Settings</h2>
             <div class="grid">
@@ -129,6 +140,24 @@ internal static class ThemesPage
               return r.json().then(function (b) { if (!r.ok) throw new Error(g(b, "Message") || ("HTTP " + r.status)); return b; });
             });
           }
+          function size(n) { var u = ["bytes", "KB", "MB", "GB", "TB"], i = 0; while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; } return (i ? n.toFixed(1) : String(n)) + " " + u[i]; }
+          var exportPending = false;
+          function showExport() {
+            return call("GET", "/needed-files").then(function (list) {
+              exportPending = false;
+              var files = g(list, "Files") || [], count = g(list, "Count") || 0, msg = $("exportMessage");
+              msg.hidden = false;
+              if (!g(list, "Scanned")) { msg.textContent = "No scan yet."; $("exportBox").hidden = true; return; }
+              msg.textContent = count
+                ? count + " file(s), " + size(g(list, "TotalSize") || 0) + " in all, from the scan that ended " + new Date(g(list, "ScannedAt")).toLocaleString() + "."
+                : "The last scan's plan needs no files.";
+              var q = "?apikey=" + encodeURIComponent(key);
+              $("exportTxt").href = base + "/needed-files.txt" + q;
+              $("exportTsv").href = base + "/needed-files.tsv" + q;
+              $("exportText").value = files.map(function (f) { return g(f, "Name"); }).join("\n") + (count ? "\n" : "");
+              $("exportBox").hidden = !count;
+            });
+          }
           function action(t) { var a = g(t, "Action"); return typeof a === "number" ? actions[a] : a; }
           function ids(text) { return (text || "").split(/[^0-9]+/).filter(Boolean).map(Number).filter(function (n) { return n > 0; }); }
           var checks = ["Enabled", "DryRun", "IncludeOpenings", "IncludeEndings", "IncludeInserts", "CreditlessOnly", "SkipNsfw", "SkipSpoilers", "AudioOnly"];
@@ -178,6 +207,8 @@ internal static class ThemesPage
             $("extNote").textContent = notes.join(" "); $("extNote").hidden = !notes.length;
             scanned = g(run, "Kind") === "Scan" || (g(run, "Report") || []).length > 0;
             renderReport(g(run, "Report") || []);
+            $("export").disabled = running;
+            if (!running && exportPending) showExport().catch(function (e) { exportPending = false; fail(e.message); });
             if (running && !timer) timer = setInterval(load, 2000);
             if (!running && timer) { clearInterval(timer); timer = null; }
           }
@@ -230,6 +261,17 @@ internal static class ThemesPage
             call("PUT", "/settings", readForm()).then(function () { $("saved").hidden = false; setTimeout(function () { $("saved").hidden = true; }, 2000); formFilled = false; return load(); }).catch(function (e) { fail(e.message); });
           });
           $("scan").addEventListener("click", function () { call("POST", "/scan").then(load).catch(function (e) { fail(e.message); }); });
+          $("export").addEventListener("click", function () {
+            if (scanned) { showExport().catch(function (e) { fail(e.message); }); return; }
+            // No plan yet: make one with a dry run, whatever the settings say, and show the list when it ends.
+            exportPending = true;
+            $("exportMessage").hidden = false; $("exportMessage").textContent = "No scan yet: running a dry run first…";
+            call("POST", "/scan?dryRun=true").then(load).catch(function (e) { exportPending = false; fail(e.message); });
+          });
+          $("exportCopy").addEventListener("click", function () {
+            var t = $("exportText"); t.hidden = false; t.focus(); t.select();
+            try { if (navigator.clipboard) navigator.clipboard.writeText(t.value).catch(function () {}); } catch (e) {}
+          });
           $("stop").addEventListener("click", function () { call("POST", "/stop").then(load).catch(function (e) { fail(e.message); }); });
           // Shoko's frame does not allow dialogs (no allow-modals), so the confirmation is inline.
           $("undo").addEventListener("click", function () { $("undoConfirm").hidden = false; $("undo").hidden = true; });

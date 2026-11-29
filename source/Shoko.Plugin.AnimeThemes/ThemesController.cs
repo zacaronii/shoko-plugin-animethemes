@@ -72,13 +72,45 @@ public class ThemesController(ThemesService service, ILibrary library, IUserServ
         return NoContent();
     }
 
-    /// <summary>Starts a scan (a dry run unless enabled and dry run is off).</summary>
+    /// <summary>Starts a scan (a dry run unless enabled and dry run is off, or <paramref name="dryRun"/> is set).</summary>
     [HttpPost("scan")]
-    public ActionResult Scan()
+    public ActionResult Scan([FromQuery] bool dryRun = false)
     {
         if (Refuse() is { } refused)
             return refused;
-        return service.StartScan() ? Accepted() : Conflict(new PageError("A scan or undo is already running."));
+        return service.StartScan(dryRun) ? Accepted() : Conflict(new PageError("A scan or undo is already running."));
+    }
+
+    /// <summary>The files the last scan's plan still needs, with sizes and totals.</summary>
+    [HttpGet("needed-files")]
+    public ActionResult<NeededFilesList> NeededFilesJson()
+    {
+        if (Refuse() is { } refused)
+            return refused;
+        Response.Headers.CacheControl = "no-store";
+        return NeededFiles.From(service.Status);
+    }
+
+    /// <summary>The files the last scan's plan still needs: one AnimeThemes file name per line, as a download.</summary>
+    [HttpGet("needed-files.txt")]
+    public ActionResult NeededFilesText() => NeededFilesDownload("needed-files.txt", NeededFiles.Text);
+
+    /// <summary>The same as tab-separated values with sizes: name, size, anidb, slug, series.</summary>
+    [HttpGet("needed-files.tsv")]
+    public ActionResult NeededFilesTsv() => NeededFilesDownload("needed-files.tsv", NeededFiles.Tsv);
+
+    private ActionResult NeededFilesDownload(string name, Func<IReadOnlyList<NeededFile>, string> format)
+    {
+        if (Refuse() is { } refused)
+            return refused;
+        Response.Headers.CacheControl = "no-store";
+        Response.Headers["X-Content-Type-Options"] = "nosniff";
+        var list = NeededFiles.From(service.Status);
+        if (!list.Scanned)
+            return Conflict(new PageError("No scan yet: run a scan (a dry run is enough), then ask again."));
+        Response.Headers.ContentDisposition = $"attachment; filename=\"animethemes-{name}\"";
+        var type = name.EndsWith(".tsv", StringComparison.Ordinal) ? "text/tab-separated-values; charset=utf-8" : "text/plain; charset=utf-8";
+        return Content(format(list.Files), type);
     }
 
     /// <summary>Stops the running scan or undo after its current step.</summary>

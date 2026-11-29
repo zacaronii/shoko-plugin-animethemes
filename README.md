@@ -81,6 +81,9 @@ own: **Settings → Plugins → AnimeThemes** (admins only).
   off it also fetches, up to the per-scan limit.
 - **Stop**: stops the running scan or undo after its current step.
 - **Undo all**: removes every unchanged file the plugin wrote (asks first).
+- **Export the files I need**: the file names the last scan's plan still
+  needs, for a torrent first fill (below). Runs a dry run first if there is
+  no scan yet.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -105,9 +108,41 @@ AnimeThemes is run by volunteers. The plugin uses its GraphQL API
 looks anime up 25 at a time, downloads one file at a time with a pause
 between, and stops at a per-scan limit. AnimeThemes asks people who want
 hundreds of themes to use its full backup torrent instead of the site: if
-your first dry run lists hundreds, get the torrent, point **Local AnimeThemes
-collection** at it, and the plugin copies from there. AnimeThemes may not be
-used for commercial purposes.
+your first dry run lists hundreds, see the next section. AnimeThemes may not
+be used for commercial purposes.
+
+## Big first fill (AnimeThemes torrent)
+
+The plugin has no torrent client in it; it exports a list and a small script
+tells qBittorrent to fetch only those files.
+
+1. **Why**: AnimeThemes asks bulk users to take its backup torrent, posted in
+   its Discord, rather than hundreds of downloads from the site.
+2. Get the `.torrent` there.
+3. Add it to qBittorrent **paused** (untick *Start torrent*), saving into a
+   folder Shoko can read.
+4. Set **Local AnimeThemes collection** on the plugin page to that folder (as
+   Shoko sees it) and save.
+5. Run a dry-run scan, then **Export the files I need**: it shows the count
+   and total size and links the list (`.txt`, one AnimeThemes file name per
+   line; `.tsv` adds sizes). Scripts can fetch the same from
+   `/api/plugin/animethemes/needed-files.txt`, `.tsv` or `needed-files`
+   (JSON), with Shoko's API key as the `apikey` header.
+6. Run the script (Python 3, no packages), first with `--dry-run`:
+   ```sh
+   QBT_PASSWORD=... scripts/qbittorrent-select.py --url http://localhost:8080 \
+       --username admin --torrent "AnimeThemes" --list animethemes-needed-files.txt --dry-run
+   ```
+   It sets every file of the torrent to *do not download* and then the
+   listed ones to normal priority, and reports matched, missing and left-out
+   counts and the size selected. It never deletes anything.
+7. Resume the torrent (or run the script again with `--resume`) and wait.
+8. Turn **Dry run** off (and **Enabled** on) and scan: each file found in the
+   folder by name and size is copied instead of downloaded. Themes missing
+   from the torrent are downloaded from AnimeThemes, up to the per-scan limit.
+
+Other clients: the list is plain text, one file name per line; most clients
+can select files by name with a little scripting.
 
 ## Building
 
@@ -117,6 +152,7 @@ The .NET 10 SDK is needed; `dotnet.sh` runs it in Docker
 ```sh
 ./dotnet.sh build Shoko.Plugin.AnimeThemes.slnx -c Release
 ./dotnet.sh test tests/Shoko.Plugin.AnimeThemes.Tests
+python3 -m unittest discover -s scripts -p 'test_*.py'
 ./dotnet.sh publish source/Shoko.Plugin.AnimeThemes -c Release -r linux-x64 --self-contained false -o out/linux-x64
 ```
 

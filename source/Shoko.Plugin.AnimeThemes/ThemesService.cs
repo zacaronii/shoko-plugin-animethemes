@@ -152,7 +152,8 @@ public sealed class ThemesService
     }
 
     /// <summary>Starts a scan; false when something is already running.</summary>
-    public bool StartScan() => Start("Scan", RunScanAsync);
+    /// <param name="forceDryRun">Only plan, whatever the settings say (for the needed-files list).</param>
+    public bool StartScan(bool forceDryRun = false) => Start("Scan", token => RunScanAsync(token, forceDryRun), forceDryRun);
 
     /// <summary>Starts undo all; false when something is already running.</summary>
     public bool StartUndo() => Start("Undo", RunUndoAsync);
@@ -171,7 +172,7 @@ public sealed class ThemesService
         }
     }
 
-    private bool Start(string kind, Func<CancellationToken, Task> run)
+    private bool Start(string kind, Func<CancellationToken, Task> run, bool forceDryRun = false)
     {
         lock (_lock)
         {
@@ -180,7 +181,7 @@ public sealed class ThemesService
             _cts = new CancellationTokenSource();
             _state = "Running";
             _kind = kind;
-            _dryRun = kind is "Scan" && !_config().MayFetch;
+            _dryRun = kind is "Scan" && (forceDryRun || !_config().MayFetch);
             _started = _time.GetUtcNow();
             _finished = null;
             _done = 0;
@@ -234,10 +235,10 @@ public sealed class ThemesService
     /// Scans the library: finds each series on AnimeThemes, decides per theme
     /// and, when enabled and not a dry run, fetches what is missing.
     /// </summary>
-    internal async Task RunScanAsync(CancellationToken cancellationToken)
+    internal async Task RunScanAsync(CancellationToken cancellationToken, bool forceDryRun = false)
     {
         var config = _config();
-        var mayFetch = config.MayFetch;
+        var mayFetch = config.MayFetch && !forceDryRun;
         var series = _library.GetSeries()
             .Where(s => s.AnidbAnimeID > 0 && config.InScope(s.AnidbAnimeID))
             .OrderBy(s => s.Title, StringComparer.OrdinalIgnoreCase)
