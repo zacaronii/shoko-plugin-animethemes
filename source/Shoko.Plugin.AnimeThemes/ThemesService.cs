@@ -349,22 +349,31 @@ public sealed class ThemesService
 
         var local = LocalIndex(config.LocalCollectionPath);
         var written = 0;
+        var downloads = 0;
         var pause = false;
         foreach (var (plan, theme) in fetches)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (written >= config.MaxFetchesPerScan)
+
+            // The per-scan limit is for downloads from AnimeThemes; copies from the local collection are not capped.
+            var fromLocal = LocalCopy(theme, local) is not null;
+            if (!fromLocal && downloads >= config.MaxFetchesPerScan)
             {
-                theme.Reason = $"Not fetched yet: over this scan's limit of {config.MaxFetchesPerScan}. The next scan continues.";
+                theme.Reason = $"Not fetched yet: over this scan's limit of {config.MaxFetchesPerScan} downloads. The next scan continues.";
                 continue;
             }
 
-            // A polite pause after each download from AnimeThemes, before the next one.
-            if (pause)
+            // A polite pause after each download from AnimeThemes, before the next download.
+            if (pause && !fromLocal)
+            {
                 await _delay(TimeSpan.FromSeconds(config.SecondsBetweenDownloads), cancellationToken).ConfigureAwait(false);
+                pause = false;
+            }
 
             lock (_lock)
-                _message = $"Fetching {plan.Title} {theme.Slug} ({written + 1} of {Math.Min(fetches.Count, config.MaxFetchesPerScan)})…";
+                _message = fromLocal
+                    ? $"Copying {plan.Title} {theme.Slug} from the local collection ({written + 1} written so far)…"
+                    : $"Fetching {plan.Title} {theme.Slug} (download {downloads + 1} of at most {config.MaxFetchesPerScan})…";
             var downloaded = await FetchOne(plan, theme, drop!, local, cancellationToken).ConfigureAwait(false);
             if (theme.WrittenPath is not null)
             {
@@ -373,7 +382,11 @@ public sealed class ThemesService
                     _fetched = written;
             }
 
-            pause = downloaded;
+            if (downloaded)
+            {
+                downloads++;
+                pause = true;
+            }
         }
 
         // The owner's own file arrived for a slot the plugin filled: the plugin's copy goes.
@@ -431,6 +444,21 @@ public sealed class ThemesService
         return index;
     }
 
+    /// <summary>The local collection's file for a theme, matched by name and size; null when there is none.</summary>
+    private static string? LocalCopy(ThemeDecision theme, Dictionary<string, string> local)
+    {
+        if (theme.FileName is not { Length: > 0 } name || !local.TryGetValue(name, out var file))
+            return null;
+        try
+        {
+            return theme.ExpectedSize <= 0 || new FileInfo(file).Length == theme.ExpectedSize ? file : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>Fetches one theme. Returns whether it went over the network.</summary>
     private async Task<bool> FetchOne(SeriesPlan plan, ThemeDecision theme, DropFolder drop, Dictionary<string, string> local, CancellationToken cancellationToken)
     {
@@ -467,7 +495,7 @@ public sealed class ThemesService
             string sha;
             await using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 16, useAsync: true))
             {
-                if (local.TryGetValue(name, out var localFile) && (theme.ExpectedSize <= 0 || new FileInfo(localFile).Length == theme.ExpectedSize))
+                if (LocalCopy(theme, local) is { } localFile)
                 {
                     await using var input = new FileStream(localFile, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, useAsync: true);
                     await input.CopyToAsync(output, cancellationToken).ConfigureAwait(false);

@@ -110,6 +110,8 @@ public partial class Plugin : IPlugin<AnimeThemesConfiguration>, IPluginServiceR
                 TimeProvider.System,
                 provider.GetRequiredService<ILogger<ThemesService>>());
         });
+
+        serviceCollection.AddSingleton(new DownloadTokens(TimeProvider.System));
     }
 
     private static string Version => typeof(Plugin).Assembly.GetName().Version?.ToString(3) ?? "0.1.0";

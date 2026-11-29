@@ -98,7 +98,7 @@ own: **Settings → Plugins → AnimeThemes** (admins only).
 | Drop folder | first watched drop source | Where files are put for Shoko to pick up. |
 | Only these / Never these AniDB IDs | empty | Series scope. |
 | Local AnimeThemes collection | empty | A folder holding AnimeThemes files (e.g. the backup torrent); a file found there by name and size is copied instead of downloaded. |
-| Most files per scan | 20 | |
+| Most downloads per scan | 20 | Downloads from AnimeThemes only; copies from the local collection are not limited (still one at a time). |
 | Seconds between downloads | 15 | |
 
 ## Being polite to AnimeThemes
@@ -125,7 +125,8 @@ tells qBittorrent to fetch only those files.
    Shoko sees it) and save.
 5. Run a dry-run scan, then **Export the files I need**: it shows the count
    and total size and links the list (`.txt`, one AnimeThemes file name per
-   line; `.tsv` adds sizes). Scripts can fetch the same from
+   line; `.tsv` adds sizes). The links carry a single-use token valid for a
+   minute, never your API key. Scripts can fetch the same from
    `/api/plugin/animethemes/needed-files.txt`, `.tsv` or `needed-files`
    (JSON), with Shoko's API key as the `apikey` header.
 6. Run the script (Python 3, no packages), first with `--dry-run`:
@@ -138,8 +139,9 @@ tells qBittorrent to fetch only those files.
    counts and the size selected. It never deletes anything.
 7. Resume the torrent (or run the script again with `--resume`) and wait.
 8. Turn **Dry run** off (and **Enabled** on) and scan: each file found in the
-   folder by name and size is copied instead of downloaded. Themes missing
-   from the torrent are downloaded from AnimeThemes, up to the per-scan limit.
+   folder by name and size is copied instead of downloaded, with no per-scan
+   limit. Themes missing from the torrent are downloaded from AnimeThemes, up
+   to the per-scan download limit.
 
 Other clients: the list is plain text, one file name per line; most clients
 can select files by name with a little scripting.

@@ -20,7 +20,7 @@ namespace Shoko.Plugin.AnimeThemes;
 [ApiController]
 [Authorize]
 [Route("api/plugin/animethemes")]
-public class ThemesController(ThemesService service, ILibrary library, IUserService users, ConfigurationProvider<AnimeThemesConfiguration> configuration, ILogger<ThemesController> logger) : ControllerBase
+public class ThemesController(ThemesService service, ILibrary library, IUserService users, ConfigurationProvider<AnimeThemesConfiguration> configuration, DownloadTokens tokens, ILogger<ThemesController> logger) : ControllerBase
 {
     /// <summary>The settings, the drop folders and the current or last run with its report.</summary>
     [HttpGet("status")]
@@ -93,24 +93,60 @@ public class ThemesController(ThemesService service, ILibrary library, IUserServ
 
     /// <summary>The files the last scan's plan still needs: one AnimeThemes file name per line, as a download.</summary>
     [HttpGet("needed-files.txt")]
-    public ActionResult NeededFilesText() => NeededFilesDownload("needed-files.txt", NeededFiles.Text);
+    public ActionResult NeededFilesText() => Refuse() ?? NeededFilesDownload("txt");
 
     /// <summary>The same as tab-separated values with sizes: name, size, anidb, slug, series.</summary>
     [HttpGet("needed-files.tsv")]
-    public ActionResult NeededFilesTsv() => NeededFilesDownload("needed-files.tsv", NeededFiles.Tsv);
+    public ActionResult NeededFilesTsv() => Refuse() ?? NeededFilesDownload("tsv");
 
-    private ActionResult NeededFilesDownload(string name, Func<IReadOnlyList<NeededFile>, string> format)
+    /// <summary>
+    /// A single-use token, valid for a minute, for the page's download link
+    /// (a plain link cannot send the API key header, and the key never goes
+    /// in a URL).
+    /// </summary>
+    /// <param name="format">txt or tsv.</param>
+    [HttpPost("needed-files/token")]
+    public ActionResult<DownloadToken> NeededFilesToken([FromQuery] string format = "txt")
     {
         if (Refuse() is { } refused)
             return refused;
+        if (format is not ("txt" or "tsv"))
+            return BadRequest(new PageError("The format is txt or tsv."));
+        Response.Headers.CacheControl = "no-store";
+        return new DownloadToken(tokens.Issue(UserID()!.Value, format), (int)DownloadTokens.Lifetime.TotalSeconds);
+    }
+
+    /// <summary>Downloads the needed-files list with a token from <see cref="NeededFilesToken"/>; the token works once.</summary>
+    /// <param name="token">The token.</param>
+    [AllowAnonymous]
+    [HttpGet("needed-files/download")]
+    public ActionResult NeededFilesByToken([FromQuery] string? token)
+    {
+        Response.Headers.CacheControl = "no-store";
+        Response.Headers["Referrer-Policy"] = "no-referrer";
+        if (tokens.Redeem(token) is not { } grant || users.GetUserByID(grant.UserID) is not { IsAdmin: true })
+        {
+            return new ContentResult
+            {
+                StatusCode = StatusCodes.Status410Gone,
+                ContentType = "text/plain; charset=utf-8",
+                Content = "This download link has expired or was already used. Press Export the files I need again.",
+            };
+        }
+
+        return NeededFilesDownload(grant.What);
+    }
+
+    private ActionResult NeededFilesDownload(string format)
+    {
         Response.Headers.CacheControl = "no-store";
         Response.Headers["X-Content-Type-Options"] = "nosniff";
         var list = NeededFiles.From(service.Status);
         if (!list.Scanned)
             return Conflict(new PageError("No scan yet: run a scan (a dry run is enough), then ask again."));
-        Response.Headers.ContentDisposition = $"attachment; filename=\"animethemes-{name}\"";
-        var type = name.EndsWith(".tsv", StringComparison.Ordinal) ? "text/tab-separated-values; charset=utf-8" : "text/plain; charset=utf-8";
-        return Content(format(list.Files), type);
+        Response.Headers.ContentDisposition = $"attachment; filename=\"animethemes-needed-files.{format}\"";
+        var tsv = format is "tsv";
+        return Content(tsv ? NeededFiles.Tsv(list.Files) : NeededFiles.Text(list.Files), tsv ? "text/tab-separated-values; charset=utf-8" : "text/plain; charset=utf-8");
     }
 
     /// <summary>Stops the running scan or undo after its current step.</summary>
@@ -141,9 +177,11 @@ public class ThemesController(ThemesService service, ILibrary library, IUserServ
         return service.Ledger.Entries.OrderByDescending(e => e.WrittenAt).ToList();
     }
 
+    private int? UserID() => int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) && id > 0 ? id : null;
+
     private ActionResult? Refuse()
     {
-        if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) || id <= 0 || users.GetUserByID(id) is not IUser user)
+        if (UserID() is not { } id || users.GetUserByID(id) is not IUser user)
             return Unauthorized();
         return user.IsAdmin ? null : Forbid();
     }
@@ -156,6 +194,11 @@ public class ThemesController(ThemesService service, ILibrary library, IUserServ
 /// <param name="WebmAllowed">Whether Shoko imports .webm files.</param>
 /// <param name="OggAllowed">Whether Shoko imports .ogg files.</param>
 public sealed record PageState(AnimeThemesConfiguration Settings, IReadOnlyList<DropFolder> DropFolders, RunStatus Run, bool WebmAllowed, bool OggAllowed);
+
+/// <summary>A download token for the page's link.</summary>
+/// <param name="Token">The token, for needed-files/download?token=.</param>
+/// <param name="ExpiresIn">Seconds it stays valid.</param>
+public sealed record DownloadToken(string Token, int ExpiresIn);
 
 /// <summary>Why a request was refused.</summary>
 public sealed record PageError(string Message);

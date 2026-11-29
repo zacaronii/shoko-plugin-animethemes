@@ -96,7 +96,7 @@ internal static class ThemesPage
               <summary>More</summary>
               <label class="field"><span>Local AnimeThemes collection (a folder with the backup torrent's files; matching files are copied instead of downloaded)</span><input type="text" id="LocalCollectionPath" autocomplete="off"></label>
               <div class="grid">
-                <label class="field"><span>Most files per scan</span><input type="number" id="MaxFetchesPerScan" min="1" max="500"></label>
+                <label class="field"><span>Most downloads per scan (copies from the local collection are not limited)</span><input type="number" id="MaxFetchesPerScan" min="1" max="500"></label>
                 <label class="field"><span>Seconds between downloads</span><input type="number" id="SecondsBetweenDownloads" min="1" max="600"></label>
               </div>
             </details>
@@ -141,7 +141,29 @@ internal static class ThemesPage
             });
           }
           function size(n) { var u = ["bytes", "KB", "MB", "GB", "TB"], i = 0; while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; } return (i ? n.toFixed(1) : String(n)) + " " + u[i]; }
-          var exportPending = false;
+          var exportPending = false, linkAt = {}, linkTimer = null;
+          // The links carry a single-use token valid for a minute, never the API key. A token is fetched
+          // ahead of the click (a link clicked from script after a request would be blocked as a popup),
+          // renewed after each use and before it expires while the list is shown.
+          function linkFor(format) { return $(format === "tsv" ? "exportTsv" : "exportTxt"); }
+          function renewLink(format) {
+            var a = linkFor(format);
+            a.removeAttribute("href"); linkAt[format] = 0;
+            return call("POST", "/needed-files/token?format=" + format).then(function (t) {
+              a.href = base + "/needed-files/download?token=" + encodeURIComponent(g(t, "Token"));
+              linkAt[format] = Date.now();
+            }).catch(function (e) { fail(e.message); });
+          }
+          function onLink(format, ev) {
+            if (!linkAt[format] || Date.now() - linkAt[format] > 50000) {
+              ev.preventDefault();
+              $("exportMessage").textContent = "The link was renewed; press it again.";
+              renewLink(format);
+              return;
+            }
+            linkAt[format] = 0;
+            setTimeout(function () { renewLink(format); }, 1000);
+          }
           function showExport() {
             return call("GET", "/needed-files").then(function (list) {
               exportPending = false;
@@ -151,11 +173,10 @@ internal static class ThemesPage
               msg.textContent = count
                 ? count + " file(s), " + size(g(list, "TotalSize") || 0) + " in all, from the scan that ended " + new Date(g(list, "ScannedAt")).toLocaleString() + "."
                 : "The last scan's plan needs no files.";
-              var q = "?apikey=" + encodeURIComponent(key);
-              $("exportTxt").href = base + "/needed-files.txt" + q;
-              $("exportTsv").href = base + "/needed-files.tsv" + q;
+              if (count) { renewLink("txt"); renewLink("tsv"); }
               $("exportText").value = files.map(function (f) { return g(f, "Name"); }).join("\n") + (count ? "\n" : "");
               $("exportBox").hidden = !count;
+              if (count && !linkTimer) linkTimer = setInterval(function () { if (!$("exportBox").hidden) { renewLink("txt"); renewLink("tsv"); } }, 45000);
             });
           }
           function action(t) { var a = g(t, "Action"); return typeof a === "number" ? actions[a] : a; }
@@ -268,6 +289,8 @@ internal static class ThemesPage
             $("exportMessage").hidden = false; $("exportMessage").textContent = "No scan yet: running a dry run first…";
             call("POST", "/scan?dryRun=true").then(load).catch(function (e) { exportPending = false; fail(e.message); });
           });
+          $("exportTxt").addEventListener("click", function (ev) { onLink("txt", ev); });
+          $("exportTsv").addEventListener("click", function (ev) { onLink("tsv", ev); });
           $("exportCopy").addEventListener("click", function () {
             var t = $("exportText"); t.hidden = false; t.focus(); t.select();
             try { if (navigator.clipboard) navigator.clipboard.writeText(t.value).catch(function () {}); } catch (e) {}

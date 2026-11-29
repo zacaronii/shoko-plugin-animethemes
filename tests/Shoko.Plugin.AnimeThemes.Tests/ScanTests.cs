@@ -411,6 +411,58 @@ public class ScanTests
     }
 
     [Fact]
+    public async Task LocalCopiesAreNotCappedByTheDownloadLimit()
+    {
+        using var h = new Harness();
+        var local = Path.Combine(h.Library.Root, "torrent");
+        Directory.CreateDirectory(local);
+        foreach (var (anidb, slug) in new[] { (100, "a"), (200, "b"), (300, "c") })
+        {
+            TwoThemes(h, anidb, slug);
+            h.Library.AddSeries(anidb, slug.ToUpperInvariant());
+        }
+
+        // Five of the six themes are in the local collection; only c-ED1 must come from the site.
+        foreach (var name in new[] { "a-OP1.webm", "a-ED1.webm", "b-OP1.webm", "b-ED1.webm", "c-OP1.webm" })
+            File.WriteAllBytes(Path.Combine(local, name), h.Api.Files["https://v.test/" + name]);
+        h.Config.LocalCollectionPath = local;
+        h.Config.MaxFetchesPerScan = 1;
+        h.Fetching();
+
+        var status = await h.Scan();
+
+        Assert.Equal(6, status.Fetched);
+        Assert.Equal(6, h.Ledger.Entries.Count);
+        Assert.Equal(["https://v.test/c-ED1.webm"], h.Api.Downloads.Select(u => u.AbsoluteUri));
+        // No pause around copies; there was only one download, so no pause at all.
+        Assert.Empty(h.Delays);
+    }
+
+    [Fact]
+    public async Task TheDownloadLimitStillHoldsBesideLocalCopies()
+    {
+        using var h = new Harness();
+        var local = Path.Combine(h.Library.Root, "torrent");
+        Directory.CreateDirectory(local);
+        TwoThemes(h, 100, "a");
+        TwoThemes(h, 200, "b");
+        h.Library.AddSeries(100, "A");
+        h.Library.AddSeries(200, "B");
+        File.WriteAllBytes(Path.Combine(local, "b-ED1.webm"), h.Api.Files["https://v.test/b-ED1.webm"]);
+        h.Config.LocalCollectionPath = local;
+        h.Config.MaxFetchesPerScan = 2;
+        h.Fetching();
+
+        var status = await h.Scan();
+
+        // a-ED1, a-OP1 downloaded (the limit), b-ED1 copied, b-OP1 left for the next scan.
+        Assert.Equal(3, status.Fetched);
+        Assert.Equal(2, h.Api.Downloads.Count());
+        Assert.Contains("over this scan's limit of 2 downloads", Decision(status, 200, "OP1").Reason);
+        Assert.Single(h.Delays);
+    }
+
+    [Fact]
     public async Task AnimeThemesDownEndsTheScanWithAMessage()
     {
         using var h = new Harness();
