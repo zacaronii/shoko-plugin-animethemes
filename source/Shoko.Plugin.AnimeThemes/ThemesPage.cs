@@ -1,0 +1,248 @@
+// SPDX-License-Identifier: GPL-3.0-only
+namespace Shoko.Plugin.AnimeThemes;
+
+/// <summary>The plugin page's HTML: settings, the three buttons and the per-series report.</summary>
+internal static class ThemesPage
+{
+    public const string Html = """
+        <!doctype html>
+        <html lang="en">
+        <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>AnimeThemes</title>
+        <style>
+          :root { color-scheme: light dark; --bg: #f6f7f9; --fg: #1d2129; --muted: #5d6573; --card: #fff; --line: #d9dde3; --accent: #2b6cb0; --ok: #23824a; --warn: #9a6700; --bad: #b42318; }
+          @media (prefers-color-scheme: dark) { :root { --bg: #16181d; --fg: #e6e8eb; --muted: #9aa3ae; --card: #1f2229; --line: #343944; --accent: #63a4ff; --ok: #4cc27a; --warn: #d4a72c; --bad: #ff7b72; } }
+          body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 system-ui, sans-serif; }
+          main { max-width: 900px; margin: 0 auto; padding: 24px 16px; }
+          h1 { font-size: 1.4em; margin: 0 0 4px; } h2 { font-size: 1.1em; margin: 0 0 8px; }
+          .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin: 12px 0; }
+          .muted { color: var(--muted); } .ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+          button { font: inherit; padding: 6px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--fg); cursor: pointer; margin: 4px 8px 4px 0; }
+          button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+          button.danger { border-color: var(--bad); color: var(--bad); }
+          button:disabled { opacity: 0.45; cursor: not-allowed; }
+          .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 4px 24px; }
+          label.check { display: block; margin: 4px 0; }
+          label.field { display: block; margin: 8px 0; } label.field span { display: block; margin-bottom: 2px; }
+          input[type=text], input[type=number], select, textarea { width: 100%; box-sizing: border-box; font: inherit; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
+          textarea { min-height: 2.6em; }
+          .series { border-top: 1px solid var(--line); padding: 8px 0; }
+          .series:first-child { border-top: 0; }
+          .series summary { cursor: pointer; }
+          .chip { display: inline-block; font-size: 0.85em; padding: 0 8px; border-radius: 10px; border: 1px solid var(--line); margin-left: 6px; }
+          .chip.fetch { border-color: var(--accent); color: var(--accent); } .chip.owned { border-color: var(--ok); color: var(--ok); }
+          table { border-collapse: collapse; width: 100%; font-size: 0.93em; margin-top: 6px; }
+          td { padding: 3px 6px; vertical-align: top; border-top: 1px solid var(--line); }
+          td.slug { white-space: nowrap; font-weight: 600; }
+          .bar { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; margin: 6px 0; }
+          .bar > div { height: 100%; background: var(--accent); width: 0; }
+          code { word-break: break-all; }
+        </style>
+        </head>
+        <body>
+        <main>
+          <h1>AnimeThemes</h1>
+          <p class="muted">Fills in the openings and endings your library lacks, from <a href="https://animethemes.moe" target="_blank" rel="noopener noreferrer">AnimeThemes.moe</a>. Your own OP/ED files always win: a theme you have in any form is never fetched, and nothing is ever overwritten.</p>
+
+          <div class="card">
+            <h2>Run</h2>
+            <p id="mode"></p>
+            <button id="scan" class="primary">Scan library</button>
+            <button id="stop">Stop</button>
+            <button id="undo" class="danger">Undo all</button>
+            <div id="undoConfirm" hidden><p>Remove every unchanged file this plugin wrote? Your own files are never touched.</p><button id="undoYes" class="danger">Yes, remove them</button><button id="undoNo">Cancel</button></div>
+            <div class="bar" id="barBox" hidden><div id="bar"></div></div>
+            <p id="message" class="muted">Loading…</p>
+            <p id="ledger" class="muted"></p>
+          </div>
+
+          <form class="card" id="settings">
+            <h2>Settings</h2>
+            <div class="grid">
+              <div>
+                <label class="check"><input type="checkbox" id="Enabled"> Enabled: scans may download</label>
+                <label class="check"><input type="checkbox" id="DryRun"> Dry run: only list what would be fetched</label>
+                <label class="check"><input type="checkbox" id="IncludeOpenings"> Openings</label>
+                <label class="check"><input type="checkbox" id="IncludeEndings"> Endings</label>
+                <label class="check"><input type="checkbox" id="IncludeInserts"> Insert songs</label>
+              </div>
+              <div>
+                <label class="check"><input type="checkbox" id="CreditlessOnly"> Creditless videos only</label>
+                <label class="check"><input type="checkbox" id="SkipNsfw"> Skip versions marked NSFW</label>
+                <label class="check"><input type="checkbox" id="SkipSpoilers"> Skip versions marked as spoilers (theme videos play before you watch)</label>
+                <label class="check"><input type="checkbox" id="AudioOnly"> Audio only (.ogg)</label>
+                <p class="muted" id="audioNote" hidden>Shokofin shows credits as theme videos, which Jellyfin plays from video files only, and Shoko must accept .ogg as a video extension. Leave this off unless you know you want it.</p>
+                <label class="field"><span>Highest resolution</span>
+                  <select id="MaxResolution"><option value="480">480p</option><option value="720">720p</option><option value="1080">1080p</option><option value="2160">2160p</option></select></label>
+              </div>
+            </div>
+            <label class="field"><span>Drop folder (Shoko moves the files from here by its own rules)</span><select id="DropFolderID"></select></label>
+            <label class="field"><span>Only these AniDB anime IDs (empty: every series)</span><textarea id="IncludeAnidbIDs" placeholder="e.g. 7729, 10407"></textarea></label>
+            <label class="field"><span>Never these AniDB anime IDs</span><textarea id="ExcludeAnidbIDs"></textarea></label>
+            <details>
+              <summary>More</summary>
+              <label class="field"><span>Local AnimeThemes collection (a folder with the backup torrent's files; matching files are copied instead of downloaded)</span><input type="text" id="LocalCollectionPath" autocomplete="off"></label>
+              <div class="grid">
+                <label class="field"><span>Most files per scan</span><input type="number" id="MaxFetchesPerScan" min="1" max="500"></label>
+                <label class="field"><span>Seconds between downloads</span><input type="number" id="SecondsBetweenDownloads" min="1" max="600"></label>
+              </div>
+            </details>
+            <button type="submit" class="primary">Save</button> <span id="saved" class="ok" hidden>Saved.</span>
+            <p id="extNote" class="warn" hidden></p>
+          </form>
+
+          <div class="card">
+            <h2>Report</h2>
+            <label class="check"><input type="checkbox" id="onlyFetch" checked> Only series with something to fetch</label>
+            <p id="reportSummary" class="muted"></p>
+            <div id="report"></div>
+          </div>
+          <p id="error" class="bad" hidden></p>
+        </main>
+        <script>
+        (function () {
+          "use strict";
+          var base = "../../api/plugin/animethemes";
+          var actions = ["Fetch", "Owned", "AlreadyFetched", "Skip", "Superseded"];
+          function apiKey() {
+            var q = new URLSearchParams(location.search).get("apikey");
+            if (q) { try { history.replaceState(null, "", location.pathname); } catch (e) {} return q; }
+            try { var s = JSON.parse(sessionStorage.getItem("state") || "{}"); if (s.apiSession && s.apiSession.apikey) return s.apiSession.apikey; } catch (e) {}
+            try { var l = JSON.parse(localStorage.getItem("apiSession") || "{}"); if (l.apikey) return l.apikey; } catch (e) {}
+            return null;
+          }
+          var key = apiKey();
+          var state = null, timer = null, formFilled = false, scanned = false;
+          function $(id) { return document.getElementById(id); }
+          function g(o, k) { if (!o) return undefined; return o[k] !== undefined ? o[k] : o[k.charAt(0).toLowerCase() + k.slice(1)]; }
+          function el(tag, text, cls) { var e = document.createElement(tag); if (text !== undefined && text !== null) e.textContent = text; if (cls) e.className = cls; return e; }
+          function fail(m) { var e = $("error"); e.textContent = m; e.hidden = !m; }
+          function call(method, path, body) {
+            var init = { method: method, headers: { "apikey": key, "Accept": "application/json" }, credentials: "same-origin" };
+            if (body !== undefined) { init.headers["Content-Type"] = "application/json"; init.body = JSON.stringify(body); }
+            return fetch(base + path, init).then(function (r) {
+              if (r.status === 401) throw new Error("Shoko did not accept the sign-in. Open this page from Shoko's Web UI while signed in.");
+              if (r.status === 403) throw new Error("This page is for Shoko admins.");
+              if (r.status === 204 || r.status === 202) return null;
+              return r.json().then(function (b) { if (!r.ok) throw new Error(g(b, "Message") || ("HTTP " + r.status)); return b; });
+            });
+          }
+          function action(t) { var a = g(t, "Action"); return typeof a === "number" ? actions[a] : a; }
+          function ids(text) { return (text || "").split(/[^0-9]+/).filter(Boolean).map(Number).filter(function (n) { return n > 0; }); }
+          var checks = ["Enabled", "DryRun", "IncludeOpenings", "IncludeEndings", "IncludeInserts", "CreditlessOnly", "SkipNsfw", "SkipSpoilers", "AudioOnly"];
+          function fillForm(s, folders) {
+            checks.forEach(function (k) { $(k).checked = !!g(s, k); });
+            $("MaxResolution").value = String(g(s, "MaxResolution") || 1080);
+            var sel = $("DropFolderID"); sel.textContent = "";
+            var auto = el("option", "Automatic: the first watched drop source"); auto.value = "0"; sel.appendChild(auto);
+            (folders || []).forEach(function (f) { var o = el("option", g(f, "Name") + " (" + g(f, "Path") + ")" + (g(f, "Watched") ? "" : ", not watched")); o.value = String(g(f, "ID")); sel.appendChild(o); });
+            sel.value = String(g(s, "DropFolderID") || 0);
+            $("IncludeAnidbIDs").value = (g(s, "IncludeAnidbIDs") || []).join(", ");
+            $("ExcludeAnidbIDs").value = (g(s, "ExcludeAnidbIDs") || []).join(", ");
+            $("LocalCollectionPath").value = g(s, "LocalCollectionPath") || "";
+            $("MaxFetchesPerScan").value = g(s, "MaxFetchesPerScan");
+            $("SecondsBetweenDownloads").value = g(s, "SecondsBetweenDownloads");
+            $("audioNote").hidden = !$("AudioOnly").checked;
+          }
+          function readForm() {
+            var body = {};
+            checks.forEach(function (k) { body[k] = $(k).checked; });
+            body.MaxResolution = Number($("MaxResolution").value);
+            body.DropFolderID = Number($("DropFolderID").value);
+            body.IncludeAnidbIDs = ids($("IncludeAnidbIDs").value);
+            body.ExcludeAnidbIDs = ids($("ExcludeAnidbIDs").value);
+            body.LocalCollectionPath = $("LocalCollectionPath").value;
+            body.MaxFetchesPerScan = Number($("MaxFetchesPerScan").value) || 20;
+            body.SecondsBetweenDownloads = Number($("SecondsBetweenDownloads").value) || 15;
+            return body;
+          }
+          function render(st) {
+            state = st;
+            var s = g(st, "Settings"), run = g(st, "Run");
+            if (!formFilled) { fillForm(s, g(st, "DropFolders")); formFilled = true; }
+            var fetching = g(s, "Enabled") && !g(s, "DryRun");
+            $("mode").innerHTML = "";
+            $("mode").appendChild(el("strong", fetching ? "Scan library downloads what is missing." : "Scan library is a dry run: it lists what it would fetch and writes nothing.", fetching ? "warn" : "ok"));
+            var running = g(run, "State") !== "Idle";
+            $("scan").disabled = running; $("undo").disabled = running || !g(run, "LedgerCount"); $("stop").disabled = !running;
+            $("message").textContent = g(run, "Message") || "";
+            var total = g(run, "Total") || 0, done = g(run, "Done") || 0;
+            $("barBox").hidden = !running; $("bar").style.width = total ? Math.round(100 * done / total) + "%" : "15%";
+            $("ledger").textContent = "Files this plugin has written and not removed: " + (g(run, "LedgerCount") || 0) + ".";
+            var notes = [];
+            if (!g(st, "WebmAllowed")) notes.push("Shoko does not import .webm files yet: add webm to Shoko's video extensions, or fetched files would be ignored.");
+            if (g(s, "AudioOnly") && !g(st, "OggAllowed")) notes.push("Audio only is on, but Shoko does not import .ogg files.");
+            if (!(g(st, "DropFolders") || []).length) notes.push("Shoko has no drop source folder; downloads need one.");
+            $("extNote").textContent = notes.join(" "); $("extNote").hidden = !notes.length;
+            scanned = g(run, "Kind") === "Scan" || (g(run, "Report") || []).length > 0;
+            renderReport(g(run, "Report") || []);
+            if (running && !timer) timer = setInterval(load, 2000);
+            if (!running && timer) { clearInterval(timer); timer = null; }
+          }
+          function renderReport(report) {
+            var box = $("report"); box.textContent = "";
+            var only = $("onlyFetch").checked, shown = 0, fetch = 0, owned = 0;
+            report.forEach(function (p) {
+              var themes = g(p, "Themes") || [];
+              var nFetch = themes.filter(function (t) { return action(t) === "Fetch"; }).length;
+              var nOwned = themes.filter(function (t) { return action(t) === "Owned"; }).length;
+              fetch += nFetch; owned += nOwned;
+              var nSup = themes.filter(function (t) { return action(t) === "Superseded"; }).length;
+              if (only && !nFetch && !nSup) return;
+              shown++;
+              var d = el("details", null, "series");
+              var sum = el("summary");
+              sum.appendChild(el("strong", g(p, "Title")));
+              if (nFetch) sum.appendChild(el("span", nFetch + " to fetch", "chip fetch"));
+              if (nOwned) sum.appendChild(el("span", nOwned + " yours", "chip owned"));
+              if (nSup) sum.appendChild(el("span", nSup + " superseded", "chip"));
+              if (g(p, "Note")) sum.appendChild(el("span", " " + g(p, "Note"), "muted"));
+              d.appendChild(sum);
+              var links = el("p", null, "muted");
+              var anidb = el("a", "AniDB " + g(p, "AnidbAnimeID")); anidb.href = "https://anidb.net/anime/" + g(p, "AnidbAnimeID"); anidb.target = "_blank"; anidb.rel = "noopener noreferrer"; links.appendChild(anidb);
+              if (g(p, "AnimeThemesSlug")) { links.appendChild(document.createTextNode(" · ")); var at = el("a", "AnimeThemes"); at.href = "https://animethemes.moe/anime/" + encodeURIComponent(g(p, "AnimeThemesSlug")); at.target = "_blank"; at.rel = "noopener noreferrer"; links.appendChild(at); if (g(p, "FoundBy")) links.appendChild(document.createTextNode(" (found by " + g(p, "FoundBy") + ")")); }
+              d.appendChild(links);
+              if (themes.length) {
+                var table = el("table");
+                themes.forEach(function (t) {
+                  var tr = el("tr");
+                  tr.appendChild(el("td", g(t, "Slug"), "slug"));
+                  tr.appendChild(el("td", g(t, "Song") || ""));
+                  var a = action(t);
+                  tr.appendChild(el("td", g(t, "Reason"), a === "Fetch" ? "" : (a === "Owned" ? "ok" : "muted")));
+                  table.appendChild(tr);
+                });
+                d.appendChild(table);
+              }
+              box.appendChild(d);
+            });
+            $("reportSummary").textContent = report.length
+              ? (fetch + " theme(s) to fetch, " + owned + " you already have, across " + report.length + " series" + (only ? "; showing " + shown + "." : "."))
+              : (scanned ? "The last scan found no series in scope." : "No scan yet.");
+          }
+          function load() { return call("GET", "/status").then(function (st) { fail(""); render(st); }).catch(function (e) { fail(e.message); }); }
+          $("onlyFetch").addEventListener("change", function () { if (state) renderReport(g(g(state, "Run"), "Report") || []); });
+          $("AudioOnly").addEventListener("change", function () { $("audioNote").hidden = !this.checked; });
+          $("settings").addEventListener("submit", function (ev) {
+            ev.preventDefault();
+            call("PUT", "/settings", readForm()).then(function () { $("saved").hidden = false; setTimeout(function () { $("saved").hidden = true; }, 2000); formFilled = false; return load(); }).catch(function (e) { fail(e.message); });
+          });
+          $("scan").addEventListener("click", function () { call("POST", "/scan").then(load).catch(function (e) { fail(e.message); }); });
+          $("stop").addEventListener("click", function () { call("POST", "/stop").then(load).catch(function (e) { fail(e.message); }); });
+          // Shoko's frame does not allow dialogs (no allow-modals), so the confirmation is inline.
+          $("undo").addEventListener("click", function () { $("undoConfirm").hidden = false; $("undo").hidden = true; });
+          $("undoNo").addEventListener("click", function () { $("undoConfirm").hidden = true; $("undo").hidden = false; });
+          $("undoYes").addEventListener("click", function () {
+            $("undoConfirm").hidden = true; $("undo").hidden = false;
+            call("POST", "/undo").then(load).catch(function (e) { fail(e.message); });
+          });
+          if (!key) { $("message").textContent = ""; fail("Open this page from Shoko's Web UI while signed in (or add ?apikey=YOUR_KEY to the address)."); return; }
+          load();
+        })();
+        </script>
+        </body>
+        </html>
+        """;
+}

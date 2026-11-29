@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFramework>net10.0</TargetFramework>
+        <OutputType>Library</OutputType>
+        <LangVersion>latest</LangVersion>
+        <Nullable>enable</Nullable>
+        <ImplicitUsings>disable</ImplicitUsings>
+        <EnableDynamicLoading>true</EnableDynamicLoading>
+        <GenerateDocumentationFile>true</GenerateDocumentationFile>
+        <AssemblyName>Shoko.Plugin.AnimeThemes</AssemblyName>
+        <RootNamespace>Shoko.Plugin.AnimeThemes</RootNamespace>
+        <Title>AnimeThemes</Title>
+        <Authors>zacaronii</Authors>
+        <RepositoryUrl>https://github.com/zacaronii/shoko-plugin-animethemes</RepositoryUrl>
+        <PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
+        <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Plugin">
+        <PluginGenerateClass>true</PluginGenerateClass>
+        <PluginID>914b37ee-aaec-517e-9f1e-5fd6b2e31653</PluginID>
+        <PluginName>AnimeThemes</PluginName>
+        <PluginOverview>Fills in the openings and endings your library lacks with videos from AnimeThemes.moe, linked to AniDB's credits entries. Never replaces, hides or duplicates your own creditless OP/ED files. Dry run by default.</PluginOverview>
+        <PluginNamespace>animethemes</PluginNamespace>
+        <PluginTags>animethemes,opening,ending,credits,release-provider</PluginTags>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Shoko.Abstractions" Version="$(ShokoAbstractionsVersion)" ExcludeAssets="runtime" PrivateAssets="All" />
+        <PackageReference Include="Shoko.BuildTools.Targets" Version="0.8.0" PrivateAssets="All" ExcludeAssets="runtime" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <InternalsVisibleTo Include="Shoko.Plugin.AnimeThemes.Tests" />
+        <InternalsVisibleTo Include="DynamicProxyGenAssembly2" />
+    </ItemGroup>
+</Project>

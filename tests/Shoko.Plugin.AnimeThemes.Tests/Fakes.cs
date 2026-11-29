@@ -1,0 +1,285 @@
+// SPDX-License-Identifier: GPL-3.0-only
+using System.Net;
+using System.Text;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace Shoko.Plugin.AnimeThemes.Tests;
+
+/// <summary>
+/// A stand-in for api.animethemes.moe and its file hosts: answers the
+/// <c>/anime</c> resource filter from a list of anime, serves file bytes, and
+/// records every request. Never touches the network.
+/// </summary>
+internal sealed class FakeAnimeThemes : HttpMessageHandler
+{
+    public const string Api = "https://api.test";
+
+    public List<JsonObject> Anime { get; } = [];
+
+    public Dictionary<string, byte[]> Files { get; } = [];
+
+    public List<Uri> Requests { get; } = [];
+
+    public List<JsonObject> Queries { get; } = [];
+
+    public Queue<Func<HttpResponseMessage>> Interjections { get; } = new();
+
+    public IEnumerable<Uri> Downloads => Requests.Where(r => !r.AbsoluteUri.StartsWith(Api, StringComparison.Ordinal));
+
+    /// <summary>Adds an anime with one resource and its themes.</summary>
+    public JsonObject AddAnime(int id, string slug, string site, int externalID, params JsonObject[] themes)
+    {
+        var anime = new JsonObject
+        {
+            ["id"] = id,
+            ["slug"] = slug,
+            ["title"] = new JsonObject { ["romaji"] = slug },
+            ["resources"] = new JsonObject { ["nodes"] = new JsonArray(new JsonObject { ["site"] = site, ["externalId"] = externalID }) },
+            ["animethemes"] = new JsonArray(themes),
+        };
+        Anime.Add(anime);
+        return anime;
+    }
+
+    public static JsonObject Theme(int id, string type, int? sequence, params JsonObject[] entries) => new()
+    {
+        ["id"] = id,
+        ["type"] = type,
+        ["sequence"] = sequence,
+        ["slug"] = type + (sequence?.ToString() ?? string.Empty),
+        ["song"] = new JsonObject { ["title"] = new JsonObject { ["romaji"] = $"Song {id}" } },
+        ["animethemeentries"] = new JsonArray(entries),
+    };
+
+    public static JsonObject Entry(int id, int? version, string? episodes, params JsonObject[] videos) => new()
+    {
+        ["id"] = id,
+        ["version"] = version,
+        ["episodes"] = episodes,
+        ["nsfw"] = false,
+        ["spoiler"] = false,
+        ["videos"] = new JsonObject { ["nodes"] = new JsonArray(videos) },
+    };
+
+    /// <summary>A video whose bytes the fake serves.</summary>
+    public JsonObject Video(int id, string basename, int resolution = 1080, bool nc = true, string source = "BD", bool lyrics = false, bool subbed = false, string overlap = "None", int size = 64)
+    {
+        var bytes = Encoding.ASCII.GetBytes(new string((char)('a' + (id % 26)), size));
+        var link = "https://v.test/" + basename;
+        Files[link] = bytes;
+        var audioLink = "https://a.test/" + Path.ChangeExtension(basename, ".ogg");
+        Files[audioLink] = Encoding.ASCII.GetBytes(new string('o', 16));
+        return new JsonObject
+        {
+            ["id"] = id,
+            ["basename"] = basename,
+            ["filename"] = Path.GetFileNameWithoutExtension(basename),
+            ["path"] = "x/" + basename,
+            ["size"] = bytes.Length,
+            ["resolution"] = resolution,
+            ["nc"] = nc,
+            ["subbed"] = subbed,
+            ["lyrics"] = lyrics,
+            ["uncen"] = false,
+            ["source"] = source,
+            ["overlap"] = overlap,
+            ["tags"] = "",
+            ["link"] = link,
+            ["audio"] = new JsonObject { ["id"] = id + 10000, ["basename"] = Path.ChangeExtension(basename, ".ogg"), ["size"] = 16, ["link"] = audioLink },
+        };
+    }
+
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        var uri = request.RequestUri!;
+        Requests.Add(uri);
+        if (Interjections.TryDequeue(out var interjection))
+            return Task.FromResult(interjection());
+
+        if (uri.AbsoluteUri.StartsWith(Api, StringComparison.Ordinal) && request.Method == HttpMethod.Post)
+        {
+            var body = JsonNode.Parse(request.Content!.ReadAsStringAsync(cancellationToken).Result)!.AsObject();
+            Queries.Add(body);
+            var site = System.Text.RegularExpressions.Regex.Match(body["query"]!.GetValue<string>(), @"site: (\w+)").Groups[1].Value;
+            var ids = body["variables"]!["ids"]!.AsArray().Select(n => n!.GetValue<int>()).ToHashSet();
+            var hits = new JsonArray();
+            foreach (var a in Anime)
+            {
+                var match = a["resources"]!["nodes"]!.AsArray().Any(r => string.Equals(r!["site"]!.GetValue<string>(), site, StringComparison.OrdinalIgnoreCase) && ids.Contains(r["externalId"]!.GetValue<int>()));
+                if (match)
+                    hits.Add(a.DeepClone());
+            }
+
+            var answer = new JsonObject { ["data"] = new JsonObject { ["findAnimeByExternalSite"] = hits } };
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(answer.ToJsonString(), Encoding.UTF8, "application/json") });
+        }
+
+        if (Files.TryGetValue(uri.AbsoluteUri, out var bytes))
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) });
+        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+    }
+
+    public AnimeThemesClient Client(RequestGate? gate = null)
+        => new(() => new HttpClient(this, disposeHandler: false), () => new HttpClient(this, disposeHandler: false), () => Api, gate ?? FreeGate());
+
+    public static RequestGate FreeGate() => new(() => 90, TimeProvider.System, (_, _) => Task.CompletedTask);
+}
+
+/// <summary>An in-memory Shoko over a temporary folder.</summary>
+internal sealed class FakeLibrary : ILibrary, IDisposable
+{
+    public FakeLibrary()
+    {
+        Root = Path.Combine(Path.GetTempPath(), "animethemes-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Root);
+        Drop = Path.Combine(Root, "incoming");
+        Directory.CreateDirectory(Drop);
+        Folders.Add(new DropFolder(3, "Incoming", Drop, true));
+    }
+
+    public string Root { get; }
+
+    public string Drop { get; }
+
+    public List<SeriesSnapshot> Series { get; } = [];
+
+    public List<DropFolder> Folders { get; } = [];
+
+    public HashSet<string> Extensions { get; } = new(StringComparer.OrdinalIgnoreCase) { ".mkv", ".webm" };
+
+    public List<string> Notified { get; } = [];
+
+    public List<string> Removed { get; } = [];
+
+    public IReadOnlyList<SeriesSnapshot> GetSeries() => Series;
+
+    public IReadOnlyList<DropFolder> GetDropFolders() => Folders;
+
+    public bool IsAllowedExtension(string fileName) => Extensions.Contains(Path.GetExtension(fileName));
+
+    public Task NotifyNewFile(string absolutePath)
+    {
+        Notified.Add(absolutePath);
+        return Task.CompletedTask;
+    }
+
+    public LocatedFile? Locate(LedgerEntry entry)
+    {
+        var path = entry.CurrentPath ?? entry.Path;
+        return File.Exists(path) ? new LocatedFile(path, null) : null;
+    }
+
+    public Task Remove(LocatedFile file)
+    {
+        Removed.Add(file.Path);
+        File.Delete(file.Path);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>A series with credits "Opening", "Ending" (or the given titles) and episodes 1..episodes owned.</summary>
+    public SeriesSnapshot AddSeries(int anidb, string title, int episodes = 12, IEnumerable<string>? files = null, params CreditEpisode[] credits)
+    {
+        var dir = Path.Combine(Root, "anime", title);
+        Directory.CreateDirectory(dir);
+        var paths = new List<string>();
+        for (var i = 1; i <= episodes; i++)
+        {
+            var p = Path.Combine(dir, $"{title} - {i:00} [BD 1080p] [ED4EB99A].mkv");
+            File.WriteAllText(p, "episode");
+            paths.Add(p);
+        }
+
+        foreach (var f in files ?? [])
+        {
+            var p = Path.Combine(dir, f);
+            File.WriteAllText(p, "extra");
+            paths.Add(p);
+        }
+
+        if (credits.Length is 0)
+            credits = [new(anidb * 10 + 1, "Opening", []), new(anidb * 10 + 2, "Ending", [])];
+        var s = new SeriesSnapshot(anidb, anidb, title, credits, Enumerable.Range(1, episodes).ToHashSet(), paths, []);
+        Series.Add(s);
+        return s;
+    }
+
+    /// <summary>Links a file to a series' credits episode, as Shoko would after identifying it.</summary>
+    public void Link(int anidb, int anidbEpisodeID, string path)
+    {
+        var i = Series.FindIndex(s => s.AnidbAnimeID == anidb);
+        var s = Series[i];
+        var credits = s.Credits.Select(c => c.AnidbEpisodeID == anidbEpisodeID ? c with { FilePaths = [.. c.FilePaths, path] } : c).ToList();
+        Series[i] = s with { Credits = credits, FilePaths = [.. s.FilePaths, path] };
+    }
+
+    public void Dispose()
+    {
+        try
+        {
+            Directory.Delete(Root, recursive: true);
+        }
+        catch (IOException)
+        {
+        }
+    }
+}
+
+internal sealed class FakeMappings : IMappingSource
+{
+    public Dictionary<int, (IReadOnlyList<int> Anilist, IReadOnlyList<int> Mal)> Map { get; } = [];
+
+    public Task<(IReadOnlyList<int> Anilist, IReadOnlyList<int> Mal)> GetAsync(int anidbAnimeID, CancellationToken cancellationToken)
+        => Task.FromResult(Map.TryGetValue(anidbAnimeID, out var m) ? m : ((IReadOnlyList<int>)[], (IReadOnlyList<int>)[]));
+}
+
+/// <summary>Builds a service over the fakes.</summary>
+internal sealed class Harness : IDisposable
+{
+    public FakeAnimeThemes Api { get; } = new();
+
+    public FakeLibrary Library { get; } = new();
+
+    public FakeMappings Mappings { get; } = new();
+
+    public ThemeLedger Ledger { get; } = new(null);
+
+    public AnimeThemesConfiguration Config { get; } = new() { ApiUrl = FakeAnimeThemes.Api };
+
+    public List<TimeSpan> Delays { get; } = [];
+
+    public ThemesService Service { get; }
+
+    public Harness()
+    {
+        Service = new ThemesService(Library, Api.Client(), Mappings, Ledger, () => Config, TimeProvider.System, NullLogger.Instance, (d, _) =>
+        {
+            Delays.Add(d);
+            return Task.CompletedTask;
+        });
+    }
+
+    public void Fetching()
+    {
+        Config.Enabled = true;
+        Config.DryRun = false;
+    }
+
+    public async Task<RunStatus> Scan()
+    {
+        Assert.True(Service.StartScan());
+        await Service.Running;
+        return Service.Status;
+    }
+
+    public async Task<RunStatus> Undo()
+    {
+        Assert.True(Service.StartUndo());
+        await Service.Running;
+        return Service.Status;
+    }
+
+    public IEnumerable<string> DropFiles => Directory.Exists(Library.Drop) ? Directory.EnumerateFiles(Library.Drop, "*", SearchOption.AllDirectories) : [];
+
+    public void Dispose() => Library.Dispose();
+}
