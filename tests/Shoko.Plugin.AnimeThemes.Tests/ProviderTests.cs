@@ -30,9 +30,10 @@ public class ProviderTests
 
     private static IVideo Video(int id, long size, string ed2k, params string[] paths)
     {
-        var files = paths.Select(p =>
+        var files = paths.Select((p, i) =>
         {
             var f = new Mock<IVideoFile>();
+            f.SetupGet(x => x.ID).Returns(id * 100 + i + 1);
             f.SetupGet(x => x.Path).Returns(p);
             return f.Object;
         }).ToList();
@@ -63,6 +64,25 @@ public class ProviderTests
         // It learns Shoko's video ID and hash, to follow the file after relocation.
         Assert.Equal(7, ledger.Entries[0].ShokoVideoID);
         Assert.Equal("ABC", ledger.Entries[0].Ed2k);
+    }
+
+    [Fact]
+    public async Task RecordsOnlyTheLocationAtItsOwnPath()
+    {
+        var ledger = new ThemeLedger(null);
+        var e = Entry();
+        e.Ed2k = "ABC";
+        ledger.Add(e);
+        var provider = Provider(ledger);
+
+        // The owner's identical copy (location 701) and the plugin's (702): the plugin's own is recorded.
+        await provider.GetReleaseInfoForVideo(new ReleaseInfoContext { Video = Video(7, 1234, "ABC", "/anime/Show/NCOP1.webm", "/drop/AnimeThemes/show-OP1.webm"), IsAutomatic = true }, TestContext.Current.CancellationToken);
+        Assert.Equal(702, ledger.Entries[0].ShokoFileID);
+
+        // Matched by hash only, no location is the plugin's: none is recorded.
+        ledger.Update(e, x => x.ShokoFileID = null);
+        await provider.GetReleaseInfoForVideo(new ReleaseInfoContext { Video = Video(7, 1234, "ABC", "/anime/Show/NCOP1.webm"), IsAutomatic = true }, TestContext.Current.CancellationToken);
+        Assert.Null(ledger.Entries[0].ShokoFileID);
     }
 
     [Fact]

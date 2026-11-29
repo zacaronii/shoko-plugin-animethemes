@@ -164,14 +164,26 @@ internal sealed class FakeLibrary : ILibrary, IDisposable
         return Task.CompletedTask;
     }
 
+    /// <summary>
+    /// Shoko's file locations by location ID: a video can have several (the
+    /// plugin's copy and the user's byte-identical copy elsewhere).
+    /// </summary>
+    public Dictionary<int, (int VideoID, string Path)> Locations { get; } = [];
+
+    /// <summary>Records a Shoko location of a video at a path.</summary>
+    public void AddLocation(int fileID, int videoID, string path) => Locations[fileID] = (videoID, path);
+
     public LocatedFile? Locate(LedgerEntry entry)
-    {
-        var path = entry.CurrentPath ?? entry.Path;
-        return File.Exists(path) ? new LocatedFile(path, null) : null;
-    }
+        => FileLocator.Locate(
+            entry,
+            id => Locations.TryGetValue(id, out var l) && (entry.ShokoVideoID is null || entry.ShokoVideoID == l.VideoID) ? new LocatedFile(l.Path, id) : null,
+            path => Locations.Where(l => l.Value.Path == path).Select(l => new LocatedFile(l.Value.Path, l.Key)).FirstOrDefault(),
+            File.Exists);
 
     public Task Remove(LocatedFile file)
     {
+        if (file.ShokoFileID is { } id)
+            Locations.Remove(id);
         Removed.Add(file.Path);
         File.Delete(file.Path);
         return Task.CompletedTask;

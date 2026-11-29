@@ -56,13 +56,16 @@ public sealed class ThemesReleaseProvider : IReleaseInfoProvider
         var (video, _) = context;
         try
         {
-            var entry = Find(video);
+            var (entry, file) = Find(video);
             if (entry is null)
                 return Task.FromResult<ReleaseInfo?>(null);
 
             _ledger.Update(entry, e =>
             {
                 e.ShokoVideoID = video.LocalID;
+                // Only the location at the plugin's own path is the plugin's; a match by hash may be the user's copy.
+                if (file is { ID: > 0 })
+                    e.ShokoFileID = file.ID;
                 if (!string.IsNullOrEmpty(video.ED2K))
                     e.Ed2k = video.ED2K;
             });
@@ -77,15 +80,15 @@ public sealed class ThemesReleaseProvider : IReleaseInfoProvider
         }
     }
 
-    private LedgerEntry? Find(IVideo video)
+    private (LedgerEntry? Entry, IVideoFile? File) Find(IVideo video)
     {
         foreach (var file in video.Files)
         {
             if (!string.IsNullOrEmpty(file.Path) && _ledger.FindByPath(file.Path, video.Size) is { } byPath)
-                return byPath;
+                return (byPath, file);
         }
 
-        return _ledger.FindByEd2k(video.ED2K, video.Size);
+        return (_ledger.FindByEd2k(video.ED2K, video.Size), null);
     }
 
     internal static ReleaseInfo Build(LedgerEntry entry, IVideo? video)

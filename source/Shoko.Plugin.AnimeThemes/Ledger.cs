@@ -31,6 +31,14 @@ public sealed class LedgerEntry
     /// <summary>Shoko's video ID, once Shoko has seen it.</summary>
     public int? ShokoVideoID { get; set; }
 
+    /// <summary>
+    /// Shoko's file location ID of the plugin's own copy, once Shoko has seen
+    /// it at the plugin's path. It follows the file when Shoko's renamer moves
+    /// it; another location of the same video (a byte-identical copy of the
+    /// user's) never has it.
+    /// </summary>
+    public int? ShokoFileID { get; set; }
+
     /// <summary>The AniDB anime.</summary>
     public int AnidbAnimeID { get; set; }
 

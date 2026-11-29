@@ -201,6 +201,46 @@ public class ScanTests
     }
 
     [Fact]
+    public async Task UndoNeverRemovesTheOwnersIdenticalCopyOfTheSameVideo()
+    {
+        using var h = new Harness();
+        TwoThemes(h);
+        h.Library.AddSeries(100, "Show");
+        h.Fetching();
+        await h.Scan();
+        var entry = h.Ledger.FindBySlot(100, new(ThemeKind.OP, 1))!;
+        var written = entry.Path;
+
+        // The owner has a byte-identical copy: Shoko sees one video with two locations, the owner's first.
+        var owners = Path.Combine(h.Library.Root, "anime", "Show", "Show - NCOP1.webm");
+        File.Copy(written, owners);
+        h.Library.AddLocation(1, 7, owners);
+        h.Library.AddLocation(2, 7, written);
+        h.Ledger.Update(entry, e =>
+        {
+            e.ShokoVideoID = 7;
+            e.ShokoFileID = 2;
+        });
+
+        // Shoko's renamer moves the plugin's copy before the ledger hears of it.
+        var moved = Path.Combine(h.Library.Root, "anime", "Show", "Show - Opening 1.webm");
+        File.Move(written, moved);
+        h.Library.AddLocation(2, 7, moved);
+
+        await h.Undo();
+
+        Assert.True(File.Exists(owners));
+        Assert.False(File.Exists(moved));
+        Assert.DoesNotContain(owners, h.Library.Removed);
+
+        // With the plugin's copy gone, a second undo finds nothing to remove.
+        h.Ledger.Add(new LedgerEntry { Path = written, Size = new FileInfo(owners).Length, Sha256 = entry.Sha256, ShokoVideoID = 7, ShokoFileID = 2, AnidbAnimeID = 100 });
+        var status = await h.Undo();
+        Assert.True(File.Exists(owners));
+        Assert.Equal(0, status.Removed);
+    }
+
+    [Fact]
     public async Task OwnersOwnFileSupersedesThePluginsCopy()
     {
         using var h = new Harness();

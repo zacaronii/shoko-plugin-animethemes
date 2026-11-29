@@ -97,30 +97,44 @@ public sealed class ShokoLibrary(IMetadataService metadata, IVideoService videos
         return english ?? anidb?.DefaultTitle?.Value ?? episode.DefaultTitle?.Value ?? string.Empty;
     }
 
-    /// <summary>Learns where Shoko keeps the plugin's files now (after relocation).</summary>
+    /// <summary>
+    /// Learns where Shoko keeps the plugin's files now (after relocation).
+    /// Only the plugin's own location is followed: the one recorded, or the
+    /// one at the entry's path. Another location of the same video can be the
+    /// user's identical copy and is never taken for the plugin's.
+    /// </summary>
     private void SyncLedger()
     {
         foreach (var entry in ledger.Entries)
         {
             try
             {
-                var video = entry.ShokoVideoID is { } id ? videos.GetVideoByID(id) : null;
-                video ??= videos.GetVideoFileByAbsolutePath(entry.CurrentPath ?? entry.Path)?.Video;
+                var file = entry.ShokoFileID is { } fileID ? videos.GetVideoFileByID(fileID) : null;
+                if (file is not null && entry.ShokoVideoID is { } known && file.Video is { } owner && owner.LocalID != known)
+                    file = null;
+                file ??= KnownAt(entry.CurrentPath) ?? KnownAt(entry.Path);
+                var video = file?.Video;
+                video ??= entry.ShokoVideoID is { } id ? videos.GetVideoByID(id) : null;
                 video ??= string.IsNullOrEmpty(entry.Ed2k) ? null : videos.GetVideoByHashAndSize(entry.Ed2k, entry.Size);
                 if (video is null)
                     continue;
-                var path = video.Files.FirstOrDefault(f => f.IsAvailable)?.Path ?? video.Files.FirstOrDefault()?.Path;
-                if (entry.ShokoVideoID != video.LocalID || (path is not null && path != (entry.CurrentPath ?? entry.Path)))
+                file ??= video.Files.FirstOrDefault(f => IsEntryPath(entry, f.Path));
+                var path = file?.Path;
+                var changed = entry.ShokoVideoID != video.LocalID
+                    || (file is not null && entry.ShokoFileID != file.ID)
+                    || (!string.IsNullOrEmpty(path) && path != (entry.CurrentPath ?? entry.Path));
+                if (!changed)
+                    continue;
+                ledger.Update(entry, e =>
                 {
-                    ledger.Update(entry, e =>
-                    {
-                        e.ShokoVideoID = video.LocalID;
-                        if (path is not null && !ThemeLedger.SamePath(path, e.Path))
-                            e.CurrentPath = path;
-                        if (!string.IsNullOrEmpty(video.ED2K))
-                            e.Ed2k = video.ED2K;
-                    });
-                }
+                    e.ShokoVideoID = video.LocalID;
+                    if (file is not null)
+                        e.ShokoFileID = file.ID;
+                    if (!string.IsNullOrEmpty(path))
+                        e.CurrentPath = ThemeLedger.SamePath(path, e.Path) ? null : path;
+                    if (!string.IsNullOrEmpty(video.ED2K))
+                        e.Ed2k = video.ED2K;
+                });
             }
             catch (Exception ex)
             {
@@ -128,6 +142,12 @@ public sealed class ShokoLibrary(IMetadataService metadata, IVideoService videos
             }
         }
     }
+
+    private IVideoFile? KnownAt(string? path)
+        => string.IsNullOrEmpty(path) ? null : videos.GetVideoFileByAbsolutePath(path);
+
+    private static bool IsEntryPath(LedgerEntry entry, string? path)
+        => !string.IsNullOrEmpty(path) && (ThemeLedger.SamePath(path, entry.Path) || (entry.CurrentPath is not null && ThemeLedger.SamePath(path, entry.CurrentPath)));
 
     /// <inheritdoc/>
     public IReadOnlyList<DropFolder> GetDropFolders()
@@ -143,25 +163,14 @@ public sealed class ShokoLibrary(IMetadataService metadata, IVideoService videos
 
     /// <inheritdoc/>
     public LocatedFile? Locate(LedgerEntry entry)
-    {
-        IVideo? video = entry.ShokoVideoID is { } id ? videos.GetVideoByID(id) : null;
-        if (video is null && !string.IsNullOrEmpty(entry.Ed2k))
-            video = videos.GetVideoByHashAndSize(entry.Ed2k, entry.Size);
-        if (video?.Files.FirstOrDefault(f => File.Exists(f.Path)) is { } file)
-            return new LocatedFile(file.Path, file.ID);
-
-        foreach (var path in new[] { entry.CurrentPath, entry.Path })
-        {
-            if (string.IsNullOrEmpty(path))
-                continue;
-            if (videos.GetVideoFileByAbsolutePath(path) is { } known && File.Exists(known.Path))
-                return new LocatedFile(known.Path, known.ID);
-            if (File.Exists(path))
-                return new LocatedFile(path, null);
-        }
-
-        return null;
-    }
+        => FileLocator.Locate(
+            entry,
+            id => videos.GetVideoFileByID(id) is { } file
+                && (entry.ShokoVideoID is not { } known || file.Video is not { } owner || owner.LocalID == known)
+                ? new LocatedFile(file.Path, file.ID)
+                : null,
+            path => videos.GetVideoFileByAbsolutePath(path) is { } file ? new LocatedFile(file.Path, file.ID) : null,
+            File.Exists);
 
     /// <inheritdoc/>
     public async Task Remove(LocatedFile file)

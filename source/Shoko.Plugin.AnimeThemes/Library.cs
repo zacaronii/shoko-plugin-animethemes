@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 
@@ -50,9 +51,42 @@ public interface ILibrary
     /// <summary>Tells Shoko a new file is there, without touching AniDB's MyList.</summary>
     Task NotifyNewFile(string absolutePath);
 
-    /// <summary>Where a file the plugin wrote is now: by Shoko video ID, then by its first path.</summary>
+    /// <summary>Where a file the plugin wrote is now; see <see cref="FileLocator"/>.</summary>
     LocatedFile? Locate(LedgerEntry entry);
 
     /// <summary>Removes a file: through Shoko when Shoko knows it, else from disk.</summary>
     Task Remove(LocatedFile file);
+}
+
+/// <summary>
+/// Finds the plugin's own copy of a file it wrote, and nothing else: the
+/// Shoko file location the ledger recorded (it follows Shoko's renamer), or
+/// whatever is at the entry's current or original path. Never another
+/// location of the same Shoko video or the same hash: that can be the user's
+/// own identical copy, and undo deletes what this returns.
+/// </summary>
+public static class FileLocator
+{
+    /// <summary>Locates <paramref name="entry"/>'s file.</summary>
+    /// <param name="entry">The ledger entry.</param>
+    /// <param name="byFileID">Shoko's file location by ID, or null when Shoko does not know it (or it is no longer the entry's video).</param>
+    /// <param name="byPath">Shoko's file location at an absolute path, or null.</param>
+    /// <param name="exists">Whether a file is on disk.</param>
+    public static LocatedFile? Locate(LedgerEntry entry, Func<int, LocatedFile?> byFileID, Func<string, LocatedFile?> byPath, Func<string, bool> exists)
+    {
+        if (entry.ShokoFileID is { } id && byFileID(id) is { } recorded && exists(recorded.Path))
+            return recorded;
+
+        foreach (var path in new[] { entry.CurrentPath, entry.Path })
+        {
+            if (string.IsNullOrEmpty(path))
+                continue;
+            if (byPath(path) is { } known && ThemeLedger.SamePath(known.Path, path) && exists(known.Path))
+                return known;
+            if (exists(path))
+                return new LocatedFile(path, null);
+        }
+
+        return null;
+    }
 }
