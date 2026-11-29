@@ -106,12 +106,24 @@ series that opens for its themes.
 | Skip versions marked as spoilers | on | Jellyfin plays theme videos before you have watched the series. |
 | Audio only (.ogg) | off | Fetch the audio file instead. Not recommended: Shokofin shows credits as theme *videos*, and Shoko must accept `.ogg`. |
 | Highest resolution | 1080p | |
-| Drop folder | first watched drop source | Where files are put for Shoko to pick up. |
+| Drop folder | first watched drop source | Where files are put for Shoko to pick up (see *Drop folder* below). |
 | Only these / Never these AniDB IDs | empty | Series scope. |
 | Local AnimeThemes collection | empty | A folder holding AnimeThemes files (e.g. the backup torrent); a file found there by name and size is copied instead of downloaded. |
 | Import pace | Gentle | How fast files go into Shoko's drop folder; see *Import pace*. |
 | Most downloads from AnimeThemes per scan | 20 | Politeness to AnimeThemes; copies from the local collection are not limited (still one at a time). Separate from the import pace. |
 | Seconds between downloads from AnimeThemes | 15 | |
+
+### Drop folder
+
+Files go into an `AnimeThemes/` folder inside one of Shoko's managed
+folders that is a **drop source**. Left at its default, the plugin takes the
+first drop source Shoko watches for new files (the one with the lowest ID in
+**Settings → Import → Managed folders**); if none is watched, the first drop
+source. Pick one on the page to choose it yourself. Shoko must be able to
+write there.
+
+Before each file the plugin checks that the folder's drive has room for it
+plus 1 GB to spare, and skips the theme (with the reason) when it has not.
 
 ## Import pace (sparing AniDB)
 
@@ -150,6 +162,11 @@ hundreds of themes to use its full backup torrent instead of the site: if
 your first dry run lists hundreds, see the next section. AnimeThemes may not
 be used for commercial purposes.
 
+Downloads only come from AnimeThemes' own hosts (`animethemes.moe` and its
+subdomains, over https). A download stops, and its partial file is deleted,
+as soon as it goes past the size AnimeThemes gave for the file, or past
+300 MB when no size is given (a theme video is rarely a third of that).
+
 ## Big first fill (AnimeThemes torrent)
 
 The plugin has no torrent client in it; it exports a list and a small script
@@ -180,9 +197,15 @@ tells qBittorrent to fetch only those files.
    (JSON), with Shoko's API key as the `apikey` header.
 6. Run the script (Python 3, no packages), first with `--dry-run`:
    ```sh
-   QBT_PASSWORD=... scripts/qbittorrent-select.py --url http://localhost:8080 \
+   scripts/qbittorrent-select.py --url http://localhost:8080 \
        --username admin --torrent "AnimeThemes" --list animethemes-needed-files.txt --dry-run
    ```
+   The qBittorrent password comes from the `QBT_PASSWORD` environment
+   variable, or the script asks for it when that is unset. Never write it
+   into a file in this repository or into a command you keep (typed inline,
+   it lands in your shell history): type it when asked, or set
+   `QBT_PASSWORD` from your password manager in that shell.
+
    It sets every file of the torrent to *do not download* and then the
    listed ones to normal priority, and reports matched, missing and left-out
    counts and the size selected. It never deletes anything.
@@ -199,6 +222,17 @@ tells qBittorrent to fetch only those files.
 
 Other clients: the list is plain text, one file name per line; most clients
 can select files by name with a little scripting.
+
+## Changes
+
+- **0.3.1**: Undo removes only the plugin's own copy of a file, never your
+  byte-identical copy elsewhere (it follows the exact Shoko file location the
+  plugin wrote, also after Shoko's renamer moves it). Downloads come only
+  from AnimeThemes' own hosts over https, stop at the expected size (300 MB
+  when none is given), and wait for 1 GB of free space beyond the file on
+  the drop folder's drive.
+- **0.3.0**: the report says what happened and when; paced imports to spare
+  AniDB.
 
 ## Building
 
