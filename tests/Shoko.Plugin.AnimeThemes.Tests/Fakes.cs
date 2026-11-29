@@ -233,6 +233,14 @@ internal sealed class FakeMappings : IMappingSource
         => Task.FromResult(Map.TryGetValue(anidbAnimeID, out var m) ? m : ((IReadOnlyList<int>)[], (IReadOnlyList<int>)[]));
 }
 
+/// <summary>A clock the test moves; waits through the harness move it too.</summary>
+internal sealed class ManualClock : TimeProvider
+{
+    public DateTimeOffset Now { get; set; } = new(2026, 11, 28, 12, 0, 0, TimeSpan.Zero);
+
+    public override DateTimeOffset GetUtcNow() => Now;
+}
+
 /// <summary>Builds a service over the fakes.</summary>
 internal sealed class Harness : IDisposable
 {
@@ -246,18 +254,34 @@ internal sealed class Harness : IDisposable
 
     public AnimeThemesConfiguration Config { get; } = new() { ApiUrl = FakeAnimeThemes.Api };
 
+    public ManualClock Clock { get; } = new();
+
+    /// <summary>Every wait the service asked for; each moves the clock on.</summary>
     public List<TimeSpan> Delays { get; } = [];
 
-    public ThemesService Service { get; }
+    public ThemesService Service { get; private set; }
 
-    public Harness()
+    /// <summary>The last-scan file, when the harness keeps one.</summary>
+    public string? StoreFile { get; }
+
+    public Harness(bool keepScans = false)
     {
-        Service = new ThemesService(Library, Api.Client(), Mappings, Ledger, () => Config, TimeProvider.System, NullLogger.Instance, (d, _) =>
-        {
-            Delays.Add(d);
-            return Task.CompletedTask;
-        });
+        StoreFile = keepScans ? Path.Combine(Library.Root, "data", "last-scan.json") : null;
+        Service = NewService();
     }
+
+    /// <summary>A service over the same fakes and store, as after a Shoko restart.</summary>
+    public ThemesService NewService(Func<TimeSpan, CancellationToken, Task>? delay = null)
+        => Service = new ThemesService(Library, Api.Client(), Mappings, Ledger, () => Config, Clock, NullLogger.Instance, delay ?? Wait, StoreFile is null ? null : new ScanStore(StoreFile));
+
+    public Task Wait(TimeSpan span, CancellationToken cancellationToken)
+    {
+        Delays.Add(span);
+        Clock.Now += span;
+        return Task.CompletedTask;
+    }
+
+    public IEnumerable<TimeSpan> BatchWaits => Delays.Where(d => d >= TimeSpan.FromMinutes(1));
 
     public void Fetching()
     {

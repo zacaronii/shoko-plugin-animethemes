@@ -108,7 +108,8 @@ public partial class Plugin : IPlugin<AnimeThemesConfiguration>, IPluginServiceR
                 provider.GetRequiredService<ThemeLedger>(),
                 () => config.Load(),
                 TimeProvider.System,
-                provider.GetRequiredService<ILogger<ThemesService>>());
+                provider.GetRequiredService<ILogger<ThemesService>>(),
+                store: new ScanStore(provider.GetRequiredService<PluginPaths<Plugin>>().GetDatabaseFile("last-scan.json")));
         });
 
         serviceCollection.AddSingleton(new DownloadTokens(TimeProvider.System));

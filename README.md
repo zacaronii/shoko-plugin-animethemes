@@ -78,12 +78,23 @@ own: **Settings → Plugins → AnimeThemes** (admins only).
 
 - **Scan library**: lists, per series, what it would fetch, what you already
   have and why anything else is skipped. With **Enabled** on and **Dry run**
-  off it also fetches, up to the per-scan limit.
-- **Stop**: stops the running scan or undo after its current step.
+  off it also fetches, up to the per-scan limit, at the import pace (below).
+- **Stop**: stops the running scan or undo after its current step, and
+  cancels a paced import's remaining batches.
 - **Undo all**: removes every unchanged file the plugin wrote (asks first).
 - **Export the files I need**: the file names the last scan's plan still
   needs, for a torrent first fill (below). Runs a dry run first if there is
   no scan yet.
+
+The **Report** says when the last scan ended and whether it was a dry run or
+live ("Last scan: 28/11/2026, 14:02, live"), then sums it up: a dry run in the
+future tense (what a live scan would fetch, copy and skip), a live scan in the
+past tense (fetched, copied from the local collection, already had, skipped
+and failed, with the reasons counted). The last report is kept in the
+plugin's data folder (`last-scan.json`), so it survives a Shoko restart. The
+per-series list is collapsed; opened, it has a name filter, chips to show one
+kind only (with counts), problems (failed, skipped) first, and one row per
+series that opens for its themes.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -98,8 +109,36 @@ own: **Settings → Plugins → AnimeThemes** (admins only).
 | Drop folder | first watched drop source | Where files are put for Shoko to pick up. |
 | Only these / Never these AniDB IDs | empty | Series scope. |
 | Local AnimeThemes collection | empty | A folder holding AnimeThemes files (e.g. the backup torrent); a file found there by name and size is copied instead of downloaded. |
-| Most downloads per scan | 20 | Downloads from AnimeThemes only; copies from the local collection are not limited (still one at a time). |
-| Seconds between downloads | 15 | |
+| Import pace | Gentle | How fast files go into Shoko's drop folder; see *Import pace*. |
+| Most downloads from AnimeThemes per scan | 20 | Politeness to AnimeThemes; copies from the local collection are not limited (still one at a time). Separate from the import pace. |
+| Seconds between downloads from AnimeThemes | 15 | |
+
+## Import pace (sparing AniDB)
+
+Each new credits file Shoko links makes Shoko refresh that anime from AniDB.
+A big first import (about a thousand files over some 250 series in a few
+minutes) caused hundreds of AniDB refreshes and a temporary AniDB ban. So by
+default the plugin writes files into the drop folder in batches:
+
+- **Gentle** (default): at most 25 files per batch, 30 minutes apart. All of
+  a show's files go in the same batch when they fit, so Shoko can fold some
+  of its refreshes together; a show with more than 25 is split.
+- **Custom**: choose the size, the wait, and whether a batch counts files or
+  anime (by anime, all of each show's files, at most N shows per batch).
+- **Fast**: everything at once, as before 0.3.0. Fine if AniDB is not your
+  main provider or you don't mind.
+
+The pace counts files written, whether downloaded or copied from the local
+collection. Downloads from AnimeThemes keep their own limits (most downloads
+per scan, seconds between downloads).
+
+A scan with more than one batch keeps running in the background; the page
+shows "Batch 3 of 10 written, next at 14:30". **Stop** cancels the remaining
+batches. There is no saved queue: the next scan plans again from what is on
+disk (what was written is "already had"), and its first batch waits until
+the pace allows, counted from the last batch written, also across Stop and a
+Shoko restart. A scan interrupted by a restart is shown as such; press
+**Scan library** to go on.
 
 ## Being polite to AnimeThemes
 
@@ -154,7 +193,8 @@ tells qBittorrent to fetch only those files.
 7. Resume the torrent (or run the script again with `--resume`) and wait.
 8. Turn **Dry run** off (and **Enabled** on) and scan: each file found in the
    folder by name and size is copied instead of downloaded, with no per-scan
-   limit. Themes missing from the torrent are downloaded from AnimeThemes, up
+   limit, at the import pace (Gentle by default: hundreds of files take some
+   hours, to spare AniDB). Themes missing from the torrent are downloaded from AnimeThemes, up
    to the per-scan download limit.
 
 Other clients: the list is plain text, one file name per line; most clients

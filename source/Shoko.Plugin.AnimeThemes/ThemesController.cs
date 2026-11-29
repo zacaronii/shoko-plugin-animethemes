@@ -65,6 +65,10 @@ public class ThemesController(ThemesService service, ILibrary library, IUserServ
         config.DropFolderID = Math.Max(0, body.DropFolderID);
         config.LocalCollectionPath = body.LocalCollectionPath;
         config.MaxFetchesPerScan = body.MaxFetchesPerScan;
+        config.ImportPace = body.ImportPace;
+        config.BatchUnit = body.BatchUnit;
+        config.BatchSize = body.BatchSize;
+        config.BatchMinutes = body.BatchMinutes;
         config.SecondsBetweenDownloads = body.SecondsBetweenDownloads;
         config.Normalize();
         if (!configuration.Save(config))

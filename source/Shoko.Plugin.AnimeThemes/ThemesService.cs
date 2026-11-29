@@ -45,8 +45,32 @@ public sealed class RunStatus
     /// <summary>How many files the plugin has written and not removed.</summary>
     public int LedgerCount { get; init; }
 
-    /// <summary>The per-series report of the last scan.</summary>
+    /// <summary>The per-series report of the last scan (or of the running one, as it goes).</summary>
     public IReadOnlyList<SeriesPlan> Report { get; init; } = [];
+
+    /// <summary>The report's summary in words: future tense for a dry run, past tense for a live scan.</summary>
+    public string Summary { get; init; } = string.Empty;
+
+    /// <summary>When the scan the report comes from ended; null while it runs or when there is none.</summary>
+    public DateTimeOffset? LastScanAt { get; init; }
+
+    /// <summary>Whether the scan the report comes from was a dry run.</summary>
+    public bool LastScanDryRun { get; init; }
+
+    /// <summary>How that scan ended (<see cref="ScanEnd"/>); null when there is no scan.</summary>
+    public string? LastScanEnd { get; init; }
+
+    /// <summary>The import pace of the scan, in words.</summary>
+    public string? Pace { get; init; }
+
+    /// <summary>The batch being written, or the last one written while waiting (0 before the first).</summary>
+    public int Batch { get; init; }
+
+    /// <summary>How many batches the scan writes in.</summary>
+    public int Batches { get; init; }
+
+    /// <summary>When the next batch starts, while the scan waits for it.</summary>
+    public DateTimeOffset? NextBatchAt { get; init; }
 }
 
 /// <summary>
@@ -70,6 +94,8 @@ public sealed class ThemesService
     private readonly ILogger _logger;
 
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
+
+    private readonly ScanStore? _store;
 
     private readonly object _lock = new();
 
@@ -99,8 +125,38 @@ public sealed class ThemesService
 
     private IReadOnlyList<SeriesPlan> _report = [];
 
+    // The scan the report comes from; _scanEnd is null when there has been none.
+    private string? _scanEnd;
+
+    private DateTimeOffset? _scanStarted;
+
+    private DateTimeOffset? _scanFinished;
+
+    private bool _scanDryRun;
+
+    private string? _paceLine;
+
+    private string? _pace;
+
+    private int _batch;
+
+    private int _batches;
+
+    private DateTimeOffset? _nextBatchAt;
+
+    private DateTimeOffset? _lastBatchAt;
+
     /// <summary>Creates the service.</summary>
-    public ThemesService(ILibrary library, IAnimeThemesSource source, IMappingSource mappings, ThemeLedger ledger, Func<AnimeThemesConfiguration> config, TimeProvider time, ILogger logger, Func<TimeSpan, CancellationToken, Task>? delay = null)
+    /// <param name="library">Shoko.</param>
+    /// <param name="source">AnimeThemes.</param>
+    /// <param name="mappings">The AniDB to AniList/MAL mappings.</param>
+    /// <param name="ledger">The plugin's files.</param>
+    /// <param name="config">The settings.</param>
+    /// <param name="time">The clock.</param>
+    /// <param name="logger">The log.</param>
+    /// <param name="delay">Waits (tests pass one that returns at once).</param>
+    /// <param name="store">Where the last scan is kept across restarts; null keeps it in memory.</param>
+    public ThemesService(ILibrary library, IAnimeThemesSource source, IMappingSource mappings, ThemeLedger ledger, Func<AnimeThemesConfiguration> config, TimeProvider time, ILogger logger, Func<TimeSpan, CancellationToken, Task>? delay = null, ScanStore? store = null)
     {
         _library = library;
         _source = source;
@@ -109,7 +165,25 @@ public sealed class ThemesService
         _config = config;
         _time = time;
         _logger = logger;
-        _delay = delay ?? Task.Delay;
+        _delay = delay ?? ((span, token) => Task.Delay(span, time, token));
+        _store = store;
+        if (store?.Load() is { } saved)
+        {
+            _report = saved.Report;
+            _scanStarted = saved.StartedAt;
+            _scanDryRun = saved.DryRun;
+            _lastBatchAt = saved.LastBatchAt;
+            var interrupted = saved.End is ScanEnd.Running;
+            _scanEnd = interrupted ? ScanEnd.Interrupted : saved.End;
+            _scanFinished = saved.FinishedAt ?? saved.SavedAt;
+            _kind = "Scan";
+            _dryRun = saved.DryRun;
+            _started = saved.StartedAt;
+            _finished = _scanFinished;
+            _message = interrupted
+                ? "Shoko stopped during the last scan. Press Scan library to go on: the next scan plans again from what is on disk, and the import pace still counts from the last batch written."
+                : saved.Message;
+        }
     }
 
     /// <summary>The ledger.</summary>
@@ -136,6 +210,14 @@ public sealed class ThemesService
                     Removed = _removed,
                     LedgerCount = _ledger.Entries.Count,
                     Report = _report,
+                    Summary = _scanEnd is null || (_scanEnd is ScanEnd.Running && _report.Count is 0) ? string.Empty : ScanSummary.Describe(_report, _scanDryRun, _scanEnd, _paceLine),
+                    LastScanAt = _scanEnd is ScanEnd.Running ? null : _scanFinished,
+                    LastScanDryRun = _scanDryRun,
+                    LastScanEnd = _scanEnd,
+                    Pace = _pace,
+                    Batch = _batch,
+                    Batches = _batches,
+                    NextBatchAt = _nextBatchAt,
                 };
             }
         }
@@ -189,24 +271,42 @@ public sealed class ThemesService
             _fetched = 0;
             _removed = 0;
             _message = kind is "Scan" ? "Reading the library…" : "Removing the plugin's files…";
+            if (kind is "Scan")
+            {
+                _report = [];
+                _scanEnd = ScanEnd.Running;
+                _scanStarted = _started;
+                _scanFinished = null;
+                _scanDryRun = _dryRun;
+                _paceLine = null;
+                _pace = null;
+                _batch = 0;
+                _batches = 0;
+                _nextBatchAt = null;
+            }
+
             var token = _cts.Token;
             _running = Task.Run(async () =>
             {
+                var end = ScanEnd.Done;
                 try
                 {
                     await run(token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested)
                 {
+                    end = ScanEnd.Stopped;
                     SetMessage("Stopped.");
                 }
                 catch (AnimeThemesUnavailableException ex)
                 {
+                    end = ScanEnd.Failed;
                     _logger.LogWarning("AnimeThemes: {Message}", ex.Message);
                     SetMessage(ex.Message);
                 }
                 catch (Exception ex)
                 {
+                    end = ScanEnd.Failed;
                     _logger.LogError(ex, "AnimeThemes: the {Kind} failed.", kind);
                     SetMessage($"The {kind.ToLowerInvariant()} failed: {ex.Message}");
                 }
@@ -218,7 +318,16 @@ public sealed class ThemesService
                         _finished = _time.GetUtcNow();
                         _cts?.Dispose();
                         _cts = null;
+                        if (kind is "Scan")
+                        {
+                            _scanEnd = end;
+                            _scanFinished = _finished;
+                            _nextBatchAt = null;
+                        }
                     }
+
+                    if (kind is "Scan")
+                        Persist();
                 }
             });
             return true;
@@ -229,6 +338,39 @@ public sealed class ThemesService
     {
         lock (_lock)
             _message = message;
+    }
+
+    /// <summary>Saves the scan the report comes from, so the page shows it after a restart. Never throws.</summary>
+    private void Persist()
+    {
+        if (_store is null)
+            return;
+        ScanRecord record;
+        lock (_lock)
+        {
+            if (_scanEnd is null)
+                return;
+            record = new ScanRecord
+            {
+                StartedAt = _scanStarted,
+                FinishedAt = _scanEnd is ScanEnd.Running ? null : _scanFinished,
+                SavedAt = _time.GetUtcNow(),
+                DryRun = _scanDryRun,
+                End = _scanEnd,
+                Message = _message,
+                LastBatchAt = _lastBatchAt,
+                Report = [.. _report],
+            };
+        }
+
+        try
+        {
+            _store.Save(record);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "AnimeThemes: unable to save the last scan's report.");
+        }
     }
 
     /// <summary>
@@ -269,23 +411,55 @@ public sealed class ThemesService
             plans.Add(plan);
         }
 
-        lock (_lock)
-            _report = plans;
+        // What a live scan writes: every theme to fetch, except downloads over the per-scan limit
+        // (copies from the local collection are not limited). A dry run works it out the same way.
+        var fetches = plans.SelectMany(p => p.Themes.Where(t => t.Action is ThemeAction.Fetch).Select(t => (plan: p, theme: t))).ToList();
+        var local = fetches.Count > 0 ? LocalIndex(config.LocalCollectionPath) : new Dictionary<string, string>();
+        var writes = new List<(SeriesPlan plan, ThemeDecision theme)>();
+        var downloads = 0;
+        foreach (var (plan, theme) in fetches)
+        {
+            theme.FromLocal = LocalCopy(theme, local) is not null;
+            if (!theme.FromLocal && downloads >= config.MaxFetchesPerScan)
+            {
+                theme.Outcome = FetchOutcome.Deferred;
+                theme.Reason = mayFetch
+                    ? $"Not fetched yet: over this scan's limit of {config.MaxFetchesPerScan} downloads. The next scan continues."
+                    : theme.Reason + $" Not in this scan: over its limit of {config.MaxFetchesPerScan} downloads; a later scan.";
+                continue;
+            }
 
-        var wanted = plans.Sum(p => p.FetchCount);
+            if (!theme.FromLocal)
+                downloads++;
+            else if (!mayFetch)
+                theme.Reason += " From the local collection.";
+            writes.Add((plan, theme));
+        }
+
+        var pace = Pace.From(config);
+        var batches = pace.Batches(writes, w => w.plan.AnidbAnimeID);
+        lock (_lock)
+        {
+            _report = plans;
+            _pace = pace.Describe();
+            _batches = batches.Count;
+            _paceLine = !mayFetch && !pace.IsFast && writes.Count > 0
+                ? $"Import pace ({pace.Describe()}): " + (batches.Count > 1 ? $"{batches.Count} batches over about {Pace.Minutes(pace.Wait * (batches.Count - 1))}." : "all in one batch.")
+                : null;
+        }
+
         if (!mayFetch)
         {
             lock (_lock)
             {
                 _done = _total;
-                _message = $"Dry run: {wanted} theme(s) would be fetched across {plans.Count(p => p.FetchCount > 0)} series; "
-                    + $"{plans.Sum(p => p.Themes.Count(t => t.Action is ThemeAction.Owned))} you already have. Nothing was written.";
+                _message = ScanSummary.Describe(plans, true, ScanEnd.Done, _paceLine);
             }
 
             return;
         }
 
-        await Fetch(plans, config, cancellationToken).ConfigureAwait(false);
+        await Fetch(plans, writes, batches, pace, config, local, cancellationToken).ConfigureAwait(false);
     }
 
     private sealed record Hit(AtAnime Anime, string Site, int Others);
@@ -335,61 +509,23 @@ public sealed class ThemesService
         }
     }
 
-    private async Task Fetch(List<SeriesPlan> plans, AnimeThemesConfiguration config, CancellationToken cancellationToken)
+    private async Task Fetch(List<SeriesPlan> plans, List<(SeriesPlan plan, ThemeDecision theme)> writes, IReadOnlyList<IReadOnlyList<(SeriesPlan plan, ThemeDecision theme)>> batches, Pace pace, AnimeThemesConfiguration config, Dictionary<string, string> local, CancellationToken cancellationToken)
     {
         var drop = PickDropFolder(config);
-        var fetches = plans.SelectMany(p => p.Themes.Where(t => t.Action is ThemeAction.Fetch).Select(t => (plan: p, theme: t))).ToList();
-        if (drop is null && fetches.Count > 0)
+        if (drop is null && writes.Count > 0)
         {
-            foreach (var (_, theme) in fetches)
+            foreach (var (_, theme) in writes)
+            {
+                theme.Outcome = FetchOutcome.Failed;
+                theme.ShortReason = "no drop folder";
                 theme.Reason = "Not fetched: Shoko has no drop source folder to put it in.";
+            }
+
             SetMessage("Shoko has no drop source folder (a managed folder of type Source). Add one, or pick one on this page.");
             return;
         }
 
-        var local = LocalIndex(config.LocalCollectionPath);
-        var written = 0;
-        var downloads = 0;
-        var pause = false;
-        foreach (var (plan, theme) in fetches)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            // The per-scan limit is for downloads from AnimeThemes; copies from the local collection are not capped.
-            var fromLocal = LocalCopy(theme, local) is not null;
-            if (!fromLocal && downloads >= config.MaxFetchesPerScan)
-            {
-                theme.Reason = $"Not fetched yet: over this scan's limit of {config.MaxFetchesPerScan} downloads. The next scan continues.";
-                continue;
-            }
-
-            // A polite pause after each download from AnimeThemes, before the next download.
-            if (pause && !fromLocal)
-            {
-                await _delay(TimeSpan.FromSeconds(config.SecondsBetweenDownloads), cancellationToken).ConfigureAwait(false);
-                pause = false;
-            }
-
-            lock (_lock)
-                _message = fromLocal
-                    ? $"Copying {plan.Title} {theme.Slug} from the local collection ({written + 1} written so far)…"
-                    : $"Fetching {plan.Title} {theme.Slug} (download {downloads + 1} of at most {config.MaxFetchesPerScan})…";
-            var downloaded = await FetchOne(plan, theme, drop!, local, cancellationToken).ConfigureAwait(false);
-            if (theme.WrittenPath is not null)
-            {
-                written++;
-                lock (_lock)
-                    _fetched = written;
-            }
-
-            if (downloaded)
-            {
-                downloads++;
-                pause = true;
-            }
-        }
-
-        // The owner's own file arrived for a slot the plugin filled: the plugin's copy goes.
+        // The owner's own file arrived for a slot the plugin filled: the plugin's copy goes. First, so a paced import does not hold it up.
         var removed = 0;
         foreach (var (plan, theme) in plans.SelectMany(p => p.Themes.Where(t => t.Action is ThemeAction.Superseded).Select(t => (p, t))))
         {
@@ -407,14 +543,96 @@ public sealed class ThemesService
                 removed++;
         }
 
+        foreach (var (_, theme) in writes)
+            theme.Outcome = FetchOutcome.Pending;
         lock (_lock)
         {
             _removed = removed;
+            _total = writes.Count;
+            _done = 0;
+        }
+
+        Persist();
+        var written = 0;
+        var attempted = 0;
+        var pause = false;
+        for (var i = 0; i < batches.Count; i++)
+        {
+            // The pace: a wait after each batch, and before the first when the last batch (of any scan) was recent.
+            var now = _time.GetUtcNow();
+            DateTimeOffset? until = pace.IsFast ? null
+                : i > 0 ? now + pace.Wait
+                : _lastBatchAt is { } last && last + pace.Wait > now ? last + pace.Wait : null;
+            if (until is { } next)
+            {
+                lock (_lock)
+                {
+                    _nextBatchAt = next;
+                    _batch = i;
+                    _message = i > 0
+                        ? $"Batch {i} of {batches.Count} written. Waiting before the next batch, to spare AniDB (import pace {pace.Describe()})."
+                        : $"Waiting before the first batch: the import pace ({pace.Describe()}) counts from the last batch written.";
+                }
+
+                Persist();
+                var span = next - _time.GetUtcNow();
+                if (span > TimeSpan.Zero)
+                    await _delay(span, cancellationToken).ConfigureAwait(false);
+                lock (_lock)
+                    _nextBatchAt = null;
+                pause = false;
+            }
+
+            lock (_lock)
+                _batch = i + 1;
+            foreach (var (plan, theme) in batches[i])
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                // A polite pause after each download from AnimeThemes, before the next download.
+                if (pause && !theme.FromLocal)
+                {
+                    await _delay(TimeSpan.FromSeconds(config.SecondsBetweenDownloads), cancellationToken).ConfigureAwait(false);
+                    pause = false;
+                }
+
+                var where = batches.Count > 1 ? $"Batch {i + 1} of {batches.Count}: " : string.Empty;
+                lock (_lock)
+                    _message = where + (theme.FromLocal
+                        ? $"copying {plan.Title} {theme.Slug} from the local collection ({written} of {writes.Count} written so far)…"
+                        : $"fetching {plan.Title} {theme.Slug} ({written} of {writes.Count} written so far)…");
+                var downloaded = await FetchOne(plan, theme, drop!, local, cancellationToken).ConfigureAwait(false);
+                attempted++;
+                if (theme.WrittenPath is not null)
+                {
+                    written++;
+                    theme.Outcome = downloaded ? FetchOutcome.Downloaded : FetchOutcome.Copied;
+                }
+                else
+                {
+                    theme.Outcome = FetchOutcome.Failed;
+                }
+
+                lock (_lock)
+                {
+                    _fetched = written;
+                    _done = attempted;
+                }
+
+                if (downloaded)
+                    pause = true;
+            }
+
+            lock (_lock)
+                _lastBatchAt = _time.GetUtcNow();
+            Persist();
+        }
+
+        lock (_lock)
+        {
             _done = _total;
-            var left = fetches.Count - written;
-            _message = $"Fetched {written} theme(s)" + (removed > 0 ? $", removed {removed} superseded" : string.Empty)
-                + (left > 0 ? $"; {left} left for the next scan." : ".")
-                + " Shoko links each file to its AniDB credits entry once it has hashed it.";
+            _message = ScanSummary.Describe(plans, false, ScanEnd.Done)
+                + (written > 0 ? " Shoko links each file to its AniDB credits entry once it has hashed it." : string.Empty);
         }
     }
 
@@ -467,6 +685,7 @@ public sealed class ThemesService
         {
             theme.Action = ThemeAction.Skip;
             theme.Reason = "Not fetched: incomplete decision.";
+            theme.ShortReason = "incomplete decision";
             return false;
         }
 
@@ -474,6 +693,7 @@ public sealed class ThemesService
         {
             theme.Action = ThemeAction.Skip;
             theme.Reason = $"Not fetched: Shoko does not import {Path.GetExtension(name)} files. Add it to Shoko's video extensions first.";
+            theme.ShortReason = $"Shoko does not import {Path.GetExtension(name)}";
             return false;
         }
 
@@ -483,6 +703,7 @@ public sealed class ThemesService
         {
             theme.Action = ThemeAction.Skip;
             theme.Reason = $"Not fetched: something is already at {target}; it is never overwritten.";
+            theme.ShortReason = "a file of that name is in the drop folder";
             return false;
         }
 
@@ -515,6 +736,7 @@ public sealed class ThemesService
             {
                 theme.Action = ThemeAction.Skip;
                 theme.Reason = $"Not fetched: got {size} bytes, AnimeThemes said {theme.ExpectedSize}.";
+                theme.ShortReason = "wrong size";
                 return overNetwork;
             }
 
@@ -526,6 +748,7 @@ public sealed class ThemesService
             {
                 theme.Action = ThemeAction.Skip;
                 theme.Reason = $"Not fetched: something appeared at {target}; it is never overwritten.";
+                theme.ShortReason = "a file of that name is in the drop folder";
                 return overNetwork;
             }
 
@@ -570,12 +793,14 @@ public sealed class ThemesService
         {
             theme.Action = ThemeAction.Skip;
             theme.Reason = "Not fetched: " + ex.Message;
+            theme.ShortReason = "AnimeThemes refused or failed";
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             theme.Action = ThemeAction.Skip;
             theme.Reason = "Not fetched: " + ex.Message;
+            theme.ShortReason = "could not write the file";
             _logger.LogWarning(ex, "AnimeThemes: writing {Path} failed.", target);
             return overNetwork;
         }

@@ -25,6 +25,28 @@ public enum ThemeAction
     Superseded,
 }
 
+/// <summary>What happened to a theme the plan fetches, in a live scan (or, for <see cref="Deferred"/>, would happen).</summary>
+public enum FetchOutcome
+{
+    /// <summary>Nothing yet (or not a theme to fetch).</summary>
+    None,
+
+    /// <summary>Downloaded from AnimeThemes and handed to Shoko.</summary>
+    Downloaded,
+
+    /// <summary>Copied from the local collection and handed to Shoko.</summary>
+    Copied,
+
+    /// <summary>Tried and not written; the reason says why.</summary>
+    Failed,
+
+    /// <summary>Over the per-scan download limit: a later scan fetches it.</summary>
+    Deferred,
+
+    /// <summary>Waiting for a later batch of a paced import.</summary>
+    Pending,
+}
+
 /// <summary>One theme's decision.</summary>
 public sealed class ThemeDecision
 {
@@ -73,6 +95,15 @@ public sealed class ThemeDecision
     /// <summary>The path the file was written to, after a fetch.</summary>
     public string? WrittenPath { get; set; }
 
+    /// <summary>What happened to it in the scan (live), or Deferred when over the download limit.</summary>
+    public FetchOutcome Outcome { get; set; }
+
+    /// <summary>Whether the local collection has it, so it is copied instead of downloaded.</summary>
+    public bool FromLocal { get; set; }
+
+    /// <summary>A short reason for a skip or a failure, for the report's counts ("no AniDB credits entry").</summary>
+    public string? ShortReason { get; set; }
+
     internal static string SafeName(string name)
     {
         var file = Path.GetFileName(name.Replace('\\', '/'));
@@ -104,6 +135,7 @@ public sealed class SeriesPlan
     public string? Note { get; set; }
 
     /// <summary>The theme decisions.</summary>
+    [System.Text.Json.Serialization.JsonObjectCreationHandling(System.Text.Json.Serialization.JsonObjectCreationHandling.Populate)]
     public List<ThemeDecision> Themes { get; } = [];
 
     /// <summary>How many themes the plan fetches.</summary>
@@ -172,7 +204,7 @@ public static class Planner
 
     private static ThemeDecision DecideTheme(SeriesSnapshot series, AtTheme theme, CreditSlot slot, IReadOnlySet<CreditSlot> owned, AnimeThemesConfiguration config, ThemeLedger ledger)
     {
-        ThemeDecision Make(ThemeAction action, string reason, int? episodeID = null, string? creditTitle = null, AtEntry? entry = null, AtVideo? video = null) => new()
+        ThemeDecision Make(ThemeAction action, string reason, int? episodeID = null, string? creditTitle = null, AtEntry? entry = null, AtVideo? video = null, string? why = null) => new()
         {
             Slug = theme.Slug,
             Kind = theme.Kind,
@@ -185,6 +217,7 @@ public static class Planner
             Version = entry?.VersionNumber,
             Video = video,
             AudioOnly = config.AudioOnly,
+            ShortReason = why,
         };
 
         if (owned.Contains(slot))
@@ -197,11 +230,12 @@ public static class Planner
 
         var entry = PickEntry(theme, series.OwnedEpisodes, config);
         if (entry is null)
-            return Make(ThemeAction.Skip, theme.Entries.Count is 0 ? "AnimeThemes has no version of this theme." : "Every version is marked NSFW or spoiler, and those are skipped.");
+            return Make(ThemeAction.Skip, theme.Entries.Count is 0 ? "AnimeThemes has no version of this theme." : "Every version is marked NSFW or spoiler, and those are skipped.",
+                why: theme.Entries.Count is 0 ? "no version on AnimeThemes" : "only NSFW or spoiler versions");
 
         var credit = PickCredit(series.Credits, slot, entry.VersionNumber);
         if (credit is null)
-            return Make(ThemeAction.Skip, $"AniDB lists no credits entry for {slot}, so Shoko has nowhere to put it.", entry: entry);
+            return Make(ThemeAction.Skip, $"AniDB lists no credits entry for {slot}, so Shoko has nowhere to put it.", entry: entry, why: "no AniDB credits entry");
 
         if (credit.FilePaths.Count > 0)
         {
@@ -216,12 +250,12 @@ public static class Planner
         var video = PickVideo(entry.Videos, config);
         if (video is null)
         {
-            var why = config.CreditlessOnly ? "no creditless video" : "no video";
-            return Make(ThemeAction.Skip, $"Version {entry.VersionNumber} has {why} at {config.MaxResolution}p or lower.", credit.AnidbEpisodeID, credit.Title, entry);
+            var what = config.CreditlessOnly ? "no creditless video" : "no video";
+            return Make(ThemeAction.Skip, $"Version {entry.VersionNumber} has {what} at {config.MaxResolution}p or lower.", credit.AnidbEpisodeID, credit.Title, entry, why: config.CreditlessOnly ? "no creditless video" : "no video at the resolution limit");
         }
 
         if (config.AudioOnly && video.Audio is null)
-            return Make(ThemeAction.Skip, "AnimeThemes has no audio file for this video.", credit.AnidbEpisodeID, credit.Title, entry);
+            return Make(ThemeAction.Skip, "AnimeThemes has no audio file for this video.", credit.AnidbEpisodeID, credit.Title, entry, why: "no audio file");
 
         var label = $"{(video.Nc ? "creditless" : "with credits")}, {video.Source ?? "unknown source"}, {video.Resolution?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "?"}p";
         return Make(ThemeAction.Fetch, $"Missing; would fetch {label} as \"{credit.Title}\".", credit.AnidbEpisodeID, credit.Title, entry, video);

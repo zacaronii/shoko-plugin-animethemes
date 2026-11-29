@@ -47,8 +47,8 @@ public static class NeededFiles
     public static NeededFilesList From(RunStatus status)
     {
         var files = From(status.Report);
-        var scanned = status.Report.Count > 0 || (status.Kind is "Scan" && status.FinishedAt is not null);
-        return new NeededFilesList(scanned, status.State is not "Idle", scanned ? status.FinishedAt : null, files.Count, files.Sum(f => f.Size), files);
+        var scanned = status.Report.Count > 0 || (status.Kind is "Scan" && status.FinishedAt is not null) || status.LastScanAt is not null;
+        return new NeededFilesList(scanned, status.State is not "Idle", scanned ? status.LastScanAt ?? status.FinishedAt : null, files.Count, files.Sum(f => f.Size), files);
     }
 
     /// <summary>Plain text: one file name per line.</summary>

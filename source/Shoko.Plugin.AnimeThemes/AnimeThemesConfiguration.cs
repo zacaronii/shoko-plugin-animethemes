@@ -78,7 +78,33 @@ public class AnimeThemesConfiguration : IPluginConfiguration
     /// </summary>
     public string? LocalCollectionPath { get; set; }
 
-    /// <summary>The most files fetched in one scan.</summary>
+    /// <summary>
+    /// How fast files are written into Shoko's drop folder: Gentle (the
+    /// default: batches of <see cref="GentleBatchSize"/> files,
+    /// <see cref="GentleBatchMinutes"/> minutes apart), Custom
+    /// (<see cref="BatchUnit"/>, <see cref="BatchSize"/>, <see cref="BatchMinutes"/>)
+    /// or Fast (everything at once). Each new credits file makes Shoko refresh
+    /// its anime from AniDB, and hundreds of refreshes in a few minutes can get
+    /// the AniDB account banned for a while.
+    /// </summary>
+    [DefaultValue(PaceGentle)]
+    public string ImportPace { get; set; } = PaceGentle;
+
+    /// <summary>What a Custom batch counts: Files (a show's files are kept together when they fit) or Anime.</summary>
+    [DefaultValue(UnitFiles)]
+    public string BatchUnit { get; set; } = UnitFiles;
+
+    /// <summary>The most files (or anime) in one Custom batch.</summary>
+    [Range(1, 500)]
+    [DefaultValue(GentleBatchSize)]
+    public int BatchSize { get; set; } = GentleBatchSize;
+
+    /// <summary>The wait between two Custom batches, in minutes.</summary>
+    [Range(1, 1440)]
+    [DefaultValue(GentleBatchMinutes)]
+    public int BatchMinutes { get; set; } = GentleBatchMinutes;
+
+    /// <summary>The most downloads from AnimeThemes in one scan (copies from the local collection are not counted).</summary>
     [Range(1, 500)]
     [DefaultValue(DefaultMaxFetchesPerScan)]
     public int MaxFetchesPerScan { get; set; } = DefaultMaxFetchesPerScan;
@@ -116,6 +142,20 @@ public class AnimeThemesConfiguration : IPluginConfiguration
 
     internal const int DefaultRequestsPerMinute = 20;
 
+    internal const string PaceGentle = "Gentle";
+
+    internal const string PaceCustom = "Custom";
+
+    internal const string PaceFast = "Fast";
+
+    internal const string UnitFiles = "Files";
+
+    internal const string UnitAnime = "Anime";
+
+    internal const int GentleBatchSize = 25;
+
+    internal const int GentleBatchMinutes = 30;
+
     /// <summary>Whether a scan may write files.</summary>
     internal bool MayFetch => Enabled && !DryRun;
 
@@ -140,6 +180,15 @@ public class AnimeThemesConfiguration : IPluginConfiguration
         MaxFetchesPerScan = System.Math.Clamp(MaxFetchesPerScan, 1, 500);
         SecondsBetweenDownloads = System.Math.Clamp(SecondsBetweenDownloads, 1, 600);
         RequestsPerMinute = System.Math.Clamp(RequestsPerMinute, 1, 60);
+        ImportPace = ImportPace?.Trim() switch
+        {
+            { } p when p.Equals(PaceFast, System.StringComparison.OrdinalIgnoreCase) => PaceFast,
+            { } p when p.Equals(PaceCustom, System.StringComparison.OrdinalIgnoreCase) => PaceCustom,
+            _ => PaceGentle,
+        };
+        BatchUnit = string.Equals(BatchUnit?.Trim(), UnitAnime, System.StringComparison.OrdinalIgnoreCase) ? UnitAnime : UnitFiles;
+        BatchSize = System.Math.Clamp(BatchSize, 1, 500);
+        BatchMinutes = System.Math.Clamp(BatchMinutes, 1, 1440);
         LocalCollectionPath = string.IsNullOrWhiteSpace(LocalCollectionPath) ? null : LocalCollectionPath.Trim();
     }
 }
