@@ -121,9 +121,9 @@ tells qBittorrent to fetch only those files.
 2. Get the `.torrent`. Where to look, in order:
    - **AnimeThemes' Discord** (linked from their FAQ at animethemes.moe/about/faq,
      section "Backup Torrent"): the official place, updated about quarterly.
-   - **If the Discord's file or link doesn't work** (it has been broken at times;
-     their own chat then sends people to the public tracker), the same snapshots
-     are posted on **nyaa.si**. Search there for the exact title
+   - Note: in November 2026 the Discord's torrent link was broken, and people
+     asking in their chat were pointed to the same snapshots on **nyaa.si**.
+     If that happens to you, search there for the exact title
      *AnimeThemes.moe - OP/ED Collection Video Backup* and take the newest dated
      **Video** one, not the Audio one (that is only for audio-only mode).
    - It's one large snapshot of their whole collection (hundreds of GB); step 6
