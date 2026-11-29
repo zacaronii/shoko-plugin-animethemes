@@ -677,6 +677,26 @@ public sealed class ThemesService
         }
     }
 
+    /// <summary>Free space kept on the drop folder's drive: 1 GB beyond the file being written.</summary>
+    public const long FreeSpaceMargin = 1L << 30;
+
+    /// <summary>The free bytes on the drive holding a folder, or null when it cannot be told; tests swap it.</summary>
+    internal Func<string, long?> FreeSpace { get; set; } = DriveFreeSpace;
+
+    private static long? DriveFreeSpace(string folder)
+    {
+        try
+        {
+            return new DriveInfo(folder).AvailableFreeSpace;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    private static string Megabytes(long bytes) => $"{bytes / (1024 * 1024)} MB";
+
     /// <summary>Fetches one theme. Returns whether it went over the network.</summary>
     private async Task<bool> FetchOne(SeriesPlan plan, ThemeDecision theme, DropFolder drop, Dictionary<string, string> local, CancellationToken cancellationToken)
     {
@@ -707,6 +727,15 @@ public sealed class ThemesService
             return false;
         }
 
+        var needed = (theme.ExpectedSize > 0 ? theme.ExpectedSize : AnimeThemesClient.MaxUnknownSize) + FreeSpaceMargin;
+        if (FreeSpace(drop.Path) is { } free && free < needed)
+        {
+            theme.Action = ThemeAction.Skip;
+            theme.Reason = $"Not fetched: the drop folder's drive has {Megabytes(free)} free; this file needs {Megabytes(needed - FreeSpaceMargin)} and {Megabytes(FreeSpaceMargin)} is kept spare.";
+            theme.ShortReason = "drop folder's drive is nearly full";
+            return false;
+        }
+
         var temp = target + "." + Guid.NewGuid().ToString("N")[..8] + ".part";
         var overNetwork = false;
         try
@@ -726,7 +755,7 @@ public sealed class ThemesService
                 else
                 {
                     overNetwork = true;
-                    (size, sha) = await _source.DownloadAsync(theme.Url, output, cancellationToken).ConfigureAwait(false);
+                    (size, sha) = await _source.DownloadAsync(theme.Url, theme.ExpectedSize, output, cancellationToken).ConfigureAwait(false);
                 }
             }
 

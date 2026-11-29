@@ -439,7 +439,7 @@ public class ScanTests
         h.Library.AddSeries(100, "Show");
         var local = Path.Combine(h.Library.Root, "torrent", "2009");
         Directory.CreateDirectory(local);
-        File.WriteAllBytes(Path.Combine(local, "show-OP1.webm"), h.Api.Files["https://v.test/show-OP1.webm"]);
+        File.WriteAllBytes(Path.Combine(local, "show-OP1.webm"), h.Api.Files["https://v.animethemes.moe/show-OP1.webm"]);
         h.Config.LocalCollectionPath = Path.Combine(h.Library.Root, "torrent");
         h.Fetching();
 
@@ -464,7 +464,7 @@ public class ScanTests
 
         // Five of the six themes are in the local collection; only c-ED1 must come from the site.
         foreach (var name in new[] { "a-OP1.webm", "a-ED1.webm", "b-OP1.webm", "b-ED1.webm", "c-OP1.webm" })
-            File.WriteAllBytes(Path.Combine(local, name), h.Api.Files["https://v.test/" + name]);
+            File.WriteAllBytes(Path.Combine(local, name), h.Api.Files["https://v.animethemes.moe/" + name]);
         h.Config.LocalCollectionPath = local;
         h.Config.MaxFetchesPerScan = 1;
         h.Fetching();
@@ -473,7 +473,7 @@ public class ScanTests
 
         Assert.Equal(6, status.Fetched);
         Assert.Equal(6, h.Ledger.Entries.Count);
-        Assert.Equal(["https://v.test/c-ED1.webm"], h.Api.Downloads.Select(u => u.AbsoluteUri));
+        Assert.Equal(["https://v.animethemes.moe/c-ED1.webm"], h.Api.Downloads.Select(u => u.AbsoluteUri));
         // No pause around copies; there was only one download, so no pause at all.
         Assert.Empty(h.Delays);
     }
@@ -488,7 +488,7 @@ public class ScanTests
         TwoThemes(h, 200, "b");
         h.Library.AddSeries(100, "A");
         h.Library.AddSeries(200, "B");
-        File.WriteAllBytes(Path.Combine(local, "b-ED1.webm"), h.Api.Files["https://v.test/b-ED1.webm"]);
+        File.WriteAllBytes(Path.Combine(local, "b-ED1.webm"), h.Api.Files["https://v.animethemes.moe/b-ED1.webm"]);
         h.Config.LocalCollectionPath = local;
         h.Config.MaxFetchesPerScan = 2;
         h.Fetching();

@@ -25,6 +25,12 @@ internal sealed class FakeAnimeThemes : HttpMessageHandler
 
     public Queue<Func<HttpResponseMessage>> Interjections { get; } = new();
 
+    /// <summary>Bytes the client read of each served file.</summary>
+    public Dictionary<string, long> BytesRead { get; } = [];
+
+    /// <summary>The client's cap for downloads of unknown size.</summary>
+    public long UnknownSizeCap { get; set; } = AnimeThemesClient.MaxUnknownSize;
+
     public IEnumerable<Uri> Downloads => Requests.Where(r => !r.AbsoluteUri.StartsWith(Api, StringComparison.Ordinal));
 
     /// <summary>Adds an anime with one resource and its themes.</summary>
@@ -66,9 +72,9 @@ internal sealed class FakeAnimeThemes : HttpMessageHandler
     public JsonObject Video(int id, string basename, int resolution = 1080, bool nc = true, string source = "BD", bool lyrics = false, bool subbed = false, string overlap = "None", int size = 64)
     {
         var bytes = Encoding.ASCII.GetBytes(new string((char)('a' + (id % 26)), size));
-        var link = "https://v.test/" + basename;
+        var link = "https://v.animethemes.moe/" + basename;
         Files[link] = bytes;
-        var audioLink = "https://a.test/" + Path.ChangeExtension(basename, ".ogg");
+        var audioLink = "https://a.animethemes.moe/" + Path.ChangeExtension(basename, ".ogg");
         Files[audioLink] = Encoding.ASCII.GetBytes(new string('o', 16));
         return new JsonObject
         {
@@ -116,14 +122,59 @@ internal sealed class FakeAnimeThemes : HttpMessageHandler
         }
 
         if (Files.TryGetValue(uri.AbsoluteUri, out var bytes))
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) });
+        {
+            // A stream without a length, as a chunked response; counts what the client reads.
+            var key = uri.AbsoluteUri;
+            BytesRead[key] = 0;
+            var counting = new CountingStream(new MemoryStream(bytes), n => BytesRead[key] += n);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(counting) });
+        }
+
         return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
     }
 
     public AnimeThemesClient Client(RequestGate? gate = null)
-        => new(() => new HttpClient(this, disposeHandler: false), () => new HttpClient(this, disposeHandler: false), () => Api, gate ?? FreeGate());
+        => new(() => new HttpClient(this, disposeHandler: false), () => new HttpClient(this, disposeHandler: false), () => Api, gate ?? FreeGate()) { UnknownSizeCap = UnknownSizeCap };
 
     public static RequestGate FreeGate() => new(() => 90, TimeProvider.System, (_, _) => Task.CompletedTask);
+}
+
+/// <summary>A read-only stream that reports each read and hides its length.</summary>
+internal sealed class CountingStream(Stream inner, Action<int> onRead) : Stream
+{
+    public override bool CanRead => true;
+
+    public override bool CanSeek => false;
+
+    public override bool CanWrite => false;
+
+    public override long Length => throw new NotSupportedException();
+
+    public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+
+    public override int Read(byte[] buffer, int offset, int count)
+    {
+        var n = inner.Read(buffer, offset, Math.Min(count, 16));
+        onRead(n);
+        return n;
+    }
+
+    public override void Flush()
+    {
+    }
+
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+    public override void SetLength(long value) => throw new NotSupportedException();
+
+    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+            inner.Dispose();
+        base.Dispose(disposing);
+    }
 }
 
 /// <summary>An in-memory Shoko over a temporary folder.</summary>

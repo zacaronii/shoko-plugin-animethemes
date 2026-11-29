@@ -4,7 +4,7 @@ namespace Shoko.Plugin.AnimeThemes.Tests;
 public class RulesTests
 {
     private static AtVideo V(int id, int res = 1080, bool nc = true, string source = "BD", bool lyrics = false, bool subbed = false, string overlap = "None")
-        => new(id, $"V{id}.webm", $"V{id}", res, nc, subbed, lyrics, false, source, overlap, 100, $"https://v.test/V{id}.webm", null);
+        => new(id, $"V{id}.webm", $"V{id}", res, nc, subbed, lyrics, false, source, overlap, 100, $"https://v.animethemes.moe/V{id}.webm", null);
 
     [Theory]
     [InlineData("Opening", "OP", 1, null)]

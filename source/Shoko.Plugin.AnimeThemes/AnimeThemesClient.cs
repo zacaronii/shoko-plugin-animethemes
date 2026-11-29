@@ -25,8 +25,14 @@ public interface IAnimeThemesSource
     /// </summary>
     Task<IReadOnlyDictionary<int, IReadOnlyList<AtAnime>>> FindAsync(string site, IReadOnlyCollection<int> ids, CancellationToken cancellationToken);
 
-    /// <summary>Downloads a file into a stream; returns its size and SHA-256.</summary>
-    Task<(long Size, string Sha256)> DownloadAsync(string url, Stream target, CancellationToken cancellationToken);
+    /// <summary>
+    /// Downloads a file into a stream; returns its size and SHA-256. Only
+    /// https addresses on AnimeThemes' own hosts are fetched, and the
+    /// download stops (with an <see cref="AnimeThemesUnavailableException"/>)
+    /// as soon as it would go past <paramref name="expectedSize"/>, or past
+    /// <see cref="AnimeThemesClient.MaxUnknownSize"/> when the size is not known.
+    /// </summary>
+    Task<(long Size, string Sha256)> DownloadAsync(string url, long expectedSize, Stream target, CancellationToken cancellationToken);
 }
 
 /// <summary>
@@ -49,6 +55,15 @@ public sealed class AnimeThemesClient : IAnimeThemesSource
 
     /// <summary>MyAnimeList on AnimeThemes.</summary>
     public const string SiteMal = "MAL";
+
+    /// <summary>
+    /// The most a download may be when AnimeThemes gave no size: 300 MB, well
+    /// above any theme video (a 1080p WebM is rarely past 100 MB).
+    /// </summary>
+    public const long MaxUnknownSize = 300L * 1024 * 1024;
+
+    /// <summary>The host AnimeThemes serves files from, and its subdomains (v., a.).</summary>
+    public const string FileHost = "animethemes.moe";
 
     private const int BatchSize = 25;
 
@@ -113,11 +128,24 @@ public sealed class AnimeThemesClient : IAnimeThemesSource
         + "animethemeentries {{ id version episodes nsfw spoiler "
         + "videos {{ nodes {{ id basename filename resolution nc subbed lyrics uncen source overlap size link audio {{ id basename size link }} }} }} }} }} }} }}";
 
+    /// <summary>The cap when no size is known; tests lower it.</summary>
+    internal long UnknownSizeCap { get; init; } = MaxUnknownSize;
+
+    /// <summary>Whether an address is https on AnimeThemes' own hosts (animethemes.moe and its subdomains).</summary>
+    public static bool IsAnimeThemesFile(Uri uri)
+        => uri.IsAbsoluteUri
+            && uri.Scheme == Uri.UriSchemeHttps
+            && uri.IsDefaultPort
+            && string.IsNullOrEmpty(uri.UserInfo)
+            && (string.Equals(uri.IdnHost, FileHost, StringComparison.OrdinalIgnoreCase)
+                || uri.IdnHost.EndsWith("." + FileHost, StringComparison.OrdinalIgnoreCase));
+
     /// <inheritdoc/>
-    public async Task<(long Size, string Sha256)> DownloadAsync(string url, Stream target, CancellationToken cancellationToken)
+    public async Task<(long Size, string Sha256)> DownloadAsync(string url, long expectedSize, Stream target, CancellationToken cancellationToken)
     {
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not "https" and not "http")
-            throw new AnimeThemesUnavailableException($"Not a download address: {url}");
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || !IsAnimeThemesFile(uri))
+            throw new AnimeThemesUnavailableException($"Not an AnimeThemes download address (https on {FileHost}): {url}");
+        var limit = expectedSize > 0 ? expectedSize : UnknownSizeCap;
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         using var client = _download();
         using var response = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
@@ -130,6 +158,9 @@ public sealed class AnimeThemesClient : IAnimeThemesSource
         if (!response.IsSuccessStatusCode)
             throw new AnimeThemesUnavailableException($"Downloading {uri.AbsolutePath} failed: HTTP {(int)response.StatusCode}.");
 
+        if (response.Content.Headers.ContentLength is { } announced && announced > limit)
+            throw new AnimeThemesUnavailableException($"Downloading {uri.AbsolutePath} stopped: the server announced {announced} bytes, more than the {limit} expected.");
+
         using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         await using var source = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
         var buffer = new byte[1 << 16];
@@ -137,6 +168,8 @@ public sealed class AnimeThemesClient : IAnimeThemesSource
         int read;
         while ((read = await source.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
         {
+            if (size + read > limit)
+                throw new AnimeThemesUnavailableException($"Downloading {uri.AbsolutePath} stopped: more than the {limit} bytes expected.");
             sha.AppendData(buffer, 0, read);
             await target.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
             size += read;

@@ -24,7 +24,7 @@ public class ReportTests
         var local = Path.Combine(h.Library.Root, "torrent");
         Directory.CreateDirectory(local);
         foreach (var name in new[] { "b-OP1.webm", "b-ED1.webm" })
-            File.WriteAllBytes(Path.Combine(local, name), h.Api.Files["https://v.test/" + name]);
+            File.WriteAllBytes(Path.Combine(local, name), h.Api.Files["https://v.animethemes.moe/" + name]);
         h.Config.LocalCollectionPath = local;
     }
 
