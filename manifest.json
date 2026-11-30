@@ -2,7 +2,7 @@
   "$schema": "https://raw.githubusercontent.com/ShokoAnime/ShokoServer/master/Shoko.BuildTools/manifest.schema.json",
   "id": "914b37ee-aaec-517e-9f1e-5fd6b2e31653",
   "name": "AnimeThemes",
-  "overview": "Fills in the openings and endings your library lacks with videos from AnimeThemes.moe, linked to AniDB's credits entries. Never replaces, hides or duplicates your own creditless OP/ED files. Dry run by default.",
+  "overview": "Fills in the openings and endings your library lacks with videos from AnimeThemes.moe, linked to AniDB\u0027s credits entries. Never replaces, hides or duplicates your own creditless OP/ED files. Dry run by default.",
   "namespace": "animethemes",
   "authors": "zacaronii",
   "repository_url": "https://github.com/zacaronii/shoko-plugin-animethemes",
@@ -14,5 +14,26 @@
     "credits",
     "release-provider"
   ],
-  "releases": []
+  "is_meta": false,
+  "releases": [
+    {
+      "version": "0.3.1",
+      "tag": "v0.3.1",
+      "released_at": "2026-11-30T11:17:13.4019277Z",
+      "channel": "Stable",
+      "release_notes": "AnimeThemes 0.3.1: first public release (early; starts off and in dry run)",
+      "is_meta": false,
+      "dependencies": [],
+      "archives": [
+        {
+          "runtime": "any",
+          "abstraction": "6.0.0",
+          "url": "https://github.com/zacaronii/shoko-plugin-animethemes/releases/download/v0.3.1/AnimeThemes-v0.3.1-any.zip",
+          "checksum": "sha256:fdc02324ea0c318554e98544542574b59462e5daece94ff6c8a103cf2e9af219",
+          "packed_size": 169289,
+          "unpacked_size": 523336
+        }
+      ]
+    }
+  ]
 }
