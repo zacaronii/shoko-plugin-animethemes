@@ -147,7 +147,11 @@ own: **Settings → Plugins → AnimeThemes** (admins only).
   keeps the release the plugin gave each one) and lists the ones the ledger
   lacks. **Restore** writes their records, so Undo all covers them again. A
   theme the ledger already has is left out, and so is a file Shoko has in
-  more than one place when none is clearly the plugin's copy. The API is
+  more than one place when none is clearly the plugin's copy. The slot
+  (OP1, ED2) comes from the release (its comment and AnimeThemes name), the
+  file name's tag (`[ED1]`) or title (`Ending 1`, `Opening 1a`; a bare
+  `Opening` is 1), and the AniDB credits title. A file is restored only when
+  at least one of these names the slot and none disagrees. The API is
   `POST /api/plugin/animethemes/rebuild` (`?dryRun=false` to restore).
 - **Export the files I need**: the file names the last scan's plan still
   needs, for a torrent first fill (below). Runs a dry run first if there is
@@ -292,6 +296,11 @@ can select files by name with a little scripting.
 
 ## Changes
 
+- **0.3.3**: the ledger rebuild works for older releases. Shoko keeps no
+  release metadata, so 0.3.2 found no theme slug and restored nothing. The
+  slot now comes from the release's comment and AnimeThemes name, the file
+  name's `[OP1]` tag or `Opening 1` title, and the AniDB credits title. A
+  file whose sources disagree is left out, with the reason.
 - **0.3.2**: the ledger is never emptied by a guess. A record without a
   Shoko file ID whose file is not at its path is kept ("record kept"),
   never taken as replaced by your own file: 0.3.1 dropped such records when

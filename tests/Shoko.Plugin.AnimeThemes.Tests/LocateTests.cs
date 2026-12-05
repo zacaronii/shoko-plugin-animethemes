@@ -31,6 +31,7 @@ public sealed class LocateTests : IDisposable
         Directory.CreateDirectory(_root);
         _video.SetupGet(v => v.LocalID).Returns(7);
         _video.SetupGet(v => v.ED2K).Returns("E");
+        _video.SetupGet(v => v.Episodes).Returns([]);
         _video.SetupGet(v => v.Files).Returns(() => _files.Values.Select(f => f.Object).ToList());
         _videos.Setup(s => s.GetVideoByID(7)).Returns(_video.Object);
         _videos.Setup(s => s.GetVideoByHashAndSize("E", It.IsAny<long>())).Returns(_video.Object);
@@ -198,6 +199,59 @@ public sealed class LocateTests : IDisposable
         var (library, _) = Library(new LedgerEntry { Path = "/elsewhere/other.webm", Size = 1 });
 
         Assert.Empty(library.FindPluginFiles());
+    }
+
+    /// <summary>A release as Shoko keeps an older one: no metadata, only the comment and the original name.</summary>
+    private void OlderRelease(string comment, string original, string? creditTitle = null)
+    {
+        var release = new Mock<IReleaseInfo>();
+        release.SetupGet(r => r.ID).Returns("animethemes://42/100-1001");
+        release.SetupGet(r => r.Comment).Returns(comment);
+        release.SetupGet(r => r.OriginalFilename).Returns(original);
+        release.SetupGet(r => r.Source).Returns(Shoko.Abstractions.Video.Enums.ReleaseSource.BluRay);
+        _video.SetupGet(v => v.ReleaseInfo).Returns(release.Object);
+        _video.SetupGet(v => v.Size).Returns(10);
+        var episodes = new List<IShokoEpisode>();
+        if (creditTitle is not null)
+        {
+            var episode = new Mock<IShokoEpisode>();
+            episode.SetupGet(e => e.AnidbEpisodeID).Returns(1001);
+            var title = new Mock<Shoko.Abstractions.Metadata.ITitle>();
+            title.SetupGet(t => t.Value).Returns(creditTitle);
+            episode.SetupGet(e => e.DefaultTitle).Returns(title.Object);
+            episodes.Add(episode.Object);
+        }
+
+        _video.SetupGet(v => v.Episodes).Returns(episodes);
+        _videos.Setup(s => s.GetAllVideos()).Returns(() => [_video.Object]);
+    }
+
+    [Fact]
+    public void AnOlderReleaseGivesItsSlotByItsComment()
+    {
+        OlderRelease("AnimeThemes ED2 (audio)", "Show-ED2.ogg", "Ending 2");
+        Location(2, "anime/Show/Show - C04 - Ending 2 [ED2] [0123ABCD].webm");
+        var (library, _) = Library(new LedgerEntry { Path = "/elsewhere/other.webm", Size = 1 });
+
+        var file = Assert.Single(library.FindPluginFiles());
+
+        Assert.Null(file.Problem);
+        Assert.Equal("ED2", file.Slug);
+        Assert.True(file.AudioOnly);
+        Assert.Equal("BD", file.Source);
+    }
+
+    [Fact]
+    public void AnOlderReleaseWhoseSourcesDisagreeIsLeftOut()
+    {
+        OlderRelease("AnimeThemes OP6", "Show-OP6.webm", "Opening 4a");
+        Location(2, "anime/Show/Show - C05 - Opening 4a [OP6] [0123ABCD].webm");
+        var (library, _) = Library(new LedgerEntry { Path = "/elsewhere/other.webm", Size = 1 });
+
+        var file = Assert.Single(library.FindPluginFiles());
+
+        Assert.Contains("not certain", file.Problem);
+        Assert.Equal(string.Empty, file.Slug);
     }
 
     [Fact]
