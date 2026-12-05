@@ -10,6 +10,8 @@ video of the series.
 Your own files always win. A theme you have in any form is never fetched,
 nothing is ever overwritten, and a scan is a dry run until you say otherwise.
 
+**Requires Shoko Server 6.0 or later.** Tested on Shoko Server 6.0.1.
+
 SPDX-License-Identifier: GPL-3.0-only
 
 > **Early release.** This plugin is new. It starts off and in dry run: with
