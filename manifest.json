@@ -6,6 +6,14 @@
   "namespace": "animethemes",
   "authors": "zacaronii",
   "repository_url": "https://github.com/zacaronii/shoko-plugin-animethemes",
-  "tags": ["animethemes", "opening", "ending", "credits", "release-provider"],
+  "thumbnail_url": "https://raw.githubusercontent.com/zacaronii/shoko-plugin-animethemes/main/source/Shoko.Plugin.AnimeThemes/Assets/thumbnail.svg",
+  "icon_url": "https://raw.githubusercontent.com/zacaronii/shoko-plugin-animethemes/main/source/Shoko.Plugin.AnimeThemes/Assets/icon.svg",
+  "tags": [
+    "animethemes",
+    "opening",
+    "ending",
+    "credits",
+    "release-provider"
+  ],
   "releases": []
 }
