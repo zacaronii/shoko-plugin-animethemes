@@ -77,7 +77,10 @@ SPDX-License-Identifier: GPL-3.0-only
    relocation rules then move the file wherever your other files go.
 
 Every file the plugin writes is recorded (path, size, SHA-256, the AniDB
-episode). **Undo all** removes the ones that are unchanged, through Shoko.
+episode) in its ledger (`ledger.json` in the plugin's data folder). **Undo
+all** removes the ones that are unchanged, through Shoko. A record whose
+file the plugin cannot find, and that has no Shoko file ID, is kept: the
+file may only have moved.
 
 ### Fill only
 
@@ -96,6 +99,19 @@ A theme is left alone when any of these holds:
 If your own file for a slot turns up after the plugin filled it, the next
 scan removes the plugin's copy (when unchanged), so nothing is doubled. A
 dry run only lists it.
+
+The plugin only does this when it can tell its copy from yours: it knows
+Shoko's file ID for its copy, or the copy is still where the plugin wrote
+it. Otherwise the slot shows as "record kept" and nothing is removed.
+Records from before 0.3.1 have no file ID; the plugin fills it in from Shoko
+when one location is clearly its copy, and **Rebuild the ledger** does the
+rest.
+
+One scan removes at most 10 of the plugin's records, or a fifth of the
+ledger when that is fewer (at least 1). A scan that would remove more
+removes none, logs a warning and says so on the page ("held back"). If it is
+meant, press **Yes, let the next scan remove them**: the next scan may then
+remove up to that many.
 
 A slot without an AniDB credits entry (AniDB lists no "Opening 2" for the
 anime) is skipped: Shoko would have nowhere to put the file.
@@ -125,6 +141,12 @@ own: **Settings → Plugins → AnimeThemes** (admins only).
 - **Stop**: stops the running scan or undo after its current step, and
   cancels a paced import's remaining batches.
 - **Undo all**: removes every unchanged file the plugin wrote (asks first).
+- **Rebuild the ledger**: finds the plugin's files Shoko still knows (Shoko
+  keeps the release the plugin gave each one) and lists the ones the ledger
+  lacks. **Restore** writes their records, so Undo all covers them again. A
+  theme the ledger already has is left out, and so is a file Shoko has in
+  more than one place when none is clearly the plugin's copy. The API is
+  `POST /api/plugin/animethemes/rebuild` (`?dryRun=false` to restore).
 - **Export the files I need**: the file names the last scan's plan still
   needs, for a torrent first fill (below). Runs a dry run first if there is
   no scan yet.
@@ -267,6 +289,14 @@ Other clients: the list is plain text, one file name per line; most clients
 can select files by name with a little scripting.
 
 ## Changes
+
+- **0.3.2**: the ledger is never emptied by a guess. A record without a
+  Shoko file ID whose file is not at its path is kept ("record kept"),
+  never taken as replaced by your own file: 0.3.1 dropped such records when
+  Shoko's renamer had moved the files (no files were lost). One scan removes
+  at most 10 records (or a fifth of the ledger) unless you confirm on the
+  page. New **Rebuild the ledger** restores the records of the plugin's files
+  Shoko still knows, after a dry run, and skips themes the ledger already has.
 
 - **0.3.1**: Undo removes only the plugin's own copy of a file, never your
   byte-identical copy elsewhere (it follows the exact Shoko file location the

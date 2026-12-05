@@ -74,6 +74,22 @@ public sealed class LedgerEntry
 
     /// <summary>When it was written.</summary>
     public DateTimeOffset WrittenAt { get; set; }
+
+    /// <summary>
+    /// Whether the plugin can tell its own copy apart from yours: it knows
+    /// Shoko's file location ID, or the file is still at the path the entry
+    /// has. Without either (an entry from before 0.3.1 that Shoko's renamer
+    /// moved) the entry is unknown: it is never taken as replaced or gone.
+    /// </summary>
+    /// <param name="exists">Whether a file is on disk.</param>
+    public bool CanBeChecked(Func<string, bool> exists)
+    {
+        if (Size <= 0 || string.IsNullOrEmpty(Sha256) || string.IsNullOrEmpty(Path))
+            return false;
+        if (ShokoFileID is > 0)
+            return true;
+        return (CurrentPath is { Length: > 0 } now && exists(now)) || exists(Path);
+    }
 }
 
 /// <summary>
@@ -152,6 +168,32 @@ public sealed class ThemeLedger
     {
         lock (_lock)
             return _entries.FirstOrDefault(e => e.AnidbAnimeID == anidbAnimeID && e.Kind == slot.Kind && e.Number == slot.Number);
+    }
+
+    /// <summary>The entry with a Shoko file location ID.</summary>
+    public LedgerEntry? FindByFileID(int shokoFileID)
+    {
+        lock (_lock)
+            return _entries.FirstOrDefault(e => e.ShokoFileID == shokoFileID);
+    }
+
+    /// <summary>
+    /// Adds an entry and saves, unless one already has its Shoko file
+    /// location, its path, or its AniDB credits episode. Returns whether it was added.
+    /// </summary>
+    public bool TryAdd(LedgerEntry entry)
+    {
+        lock (_lock)
+        {
+            var taken = _entries.Any(e => (entry.ShokoFileID is > 0 && e.ShokoFileID == entry.ShokoFileID)
+                || SamePath(e.Path, entry.Path) || (e.CurrentPath is not null && SamePath(e.CurrentPath, entry.Path))
+                || (e.AnidbAnimeID == entry.AnidbAnimeID && e.AnidbEpisodeID == entry.AnidbEpisodeID));
+            if (taken)
+                return false;
+            _entries.Add(entry);
+            Save();
+            return true;
+        }
     }
 
     /// <summary>Adds an entry and saves.</summary>

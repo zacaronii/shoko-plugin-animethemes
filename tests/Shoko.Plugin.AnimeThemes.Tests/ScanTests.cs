@@ -191,13 +191,36 @@ public class ScanTests
         h.Library.AddSeries(100, "Show");
         h.Fetching();
         await h.Scan();
+        // Shoko saw them (the release provider recorded their file IDs), then they went.
+        var id = 500;
         foreach (var e in h.Ledger.Entries)
+        {
+            h.Ledger.Update(e, x => x.ShokoFileID = ++id);
             File.Delete(e.Path);
+        }
 
         var status = await h.Undo();
 
         Assert.Empty(h.Ledger.Entries);
         Assert.Contains("already gone", status.Message);
+    }
+
+    [Fact]
+    public async Task UndoKeepsRecordsItCannotCheck()
+    {
+        using var h = new Harness();
+        TwoThemes(h);
+        h.Library.AddSeries(100, "Show");
+        h.Fetching();
+        await h.Scan();
+        // No Shoko file ID and not at its path: it may only have moved.
+        foreach (var e in h.Ledger.Entries)
+            File.Delete(e.Path);
+
+        var status = await h.Undo();
+
+        Assert.Equal(2, h.Ledger.Entries.Count);
+        Assert.Contains("kept the records of 2 it could not find", status.Message);
     }
 
     [Fact]
@@ -584,6 +607,7 @@ public class ScanTests
         Assert.True(service.StartScan());
         Assert.False(service.StartScan());
         Assert.False(service.StartUndo());
+        Assert.False(service.StartRebuild(dryRun: true));
         gate.SetResult();
         await service.Running;
         Assert.True(service.StartUndo());
@@ -607,5 +631,7 @@ public class ScanTests
         public LocatedFile? Locate(LedgerEntry entry) => inner.Locate(entry);
 
         public Task Remove(LocatedFile file) => inner.Remove(file);
+
+        public IReadOnlyList<PluginFile> FindPluginFiles() => inner.FindPluginFiles();
     }
 }
