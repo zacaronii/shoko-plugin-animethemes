@@ -2,12 +2,10 @@
   "$schema": "https://raw.githubusercontent.com/ShokoAnime/ShokoServer/master/Shoko.BuildTools/manifest.schema.json",
   "id": "914b37ee-aaec-517e-9f1e-5fd6b2e31653",
   "name": "AnimeThemes",
-  "overview": "Fills in the openings and endings your library lacks with videos from AnimeThemes.moe, linked to AniDB's credits entries. Never replaces, hides or duplicates your own creditless OP/ED files. Dry run by default.",
+  "overview": "Fills in the openings and endings your library lacks with videos from AnimeThemes.moe, linked to AniDB\u0027s credits entries. Never replaces, hides or duplicates your own creditless OP/ED files. Dry run by default.",
   "namespace": "animethemes",
   "authors": "zacaronii",
   "repository_url": "https://github.com/zacaronii/shoko-plugin-animethemes",
-  "thumbnail_url": "https://raw.githubusercontent.com/zacaronii/shoko-plugin-animethemes/main/source/Shoko.Plugin.AnimeThemes/Assets/thumbnail.svg",
-  "icon_url": "https://raw.githubusercontent.com/zacaronii/shoko-plugin-animethemes/main/source/Shoko.Plugin.AnimeThemes/Assets/icon.svg",
   "tags": [
     "service-registration",
     "animethemes",
@@ -16,14 +14,35 @@
     "credits",
     "release-provider"
   ],
+  "thumbnail_url": "https://raw.githubusercontent.com/zacaronii/shoko-plugin-animethemes/main/source/Shoko.Plugin.AnimeThemes/Assets/thumbnail.svg",
+  "icon_url": "https://raw.githubusercontent.com/zacaronii/shoko-plugin-animethemes/main/source/Shoko.Plugin.AnimeThemes/Assets/icon.svg",
   "is_meta": false,
   "releases": [
+    {
+      "version": "0.3.3",
+      "tag": "v0.3.3",
+      "released_at": "2026-12-05T14:20:52.3037829Z",
+      "channel": "Stable",
+      "release_notes": "the ledger rebuild works for older releases. Shoko keeps no\nrelease metadata, so 0.3.2 found no theme slug and restored nothing. The\nslot now comes from the release\u0027s comment and AnimeThemes name, the file\nname\u0027s \u0060[OP1]\u0060 tag or \u0060Opening 1\u0060 title, and the AniDB credits title. A\nfile whose sources disagree is left out, with the reason.",
+      "is_meta": false,
+      "dependencies": [],
+      "archives": [
+        {
+          "runtime": "any",
+          "abstraction": "6.0.0",
+          "url": "https://github.com/zacaronii/shoko-plugin-animethemes/releases/download/v0.3.3/AnimeThemes-v0.3.3-any.zip",
+          "checksum": "sha256:07d25aebc5738d9e80a02f9631989817b9fffc9cb65c5a0e160da57d84aae1df",
+          "packed_size": 200658,
+          "unpacked_size": 636433
+        }
+      ]
+    },
     {
       "version": "0.3.2",
       "tag": "v0.3.2",
       "released_at": "2026-12-05T13:34:04.9942947Z",
       "channel": "Stable",
-      "release_notes": "the ledger is never emptied by a guess. A record without a\nShoko file ID whose file is not at its path is kept (\"record kept\"),\nnever taken as replaced by your own file: 0.3.1 dropped such records when\nShoko's renamer had moved the files (no files were lost). One scan removes\nat most 10 records (or a fifth of the ledger) unless you confirm on the\npage. New **Rebuild the ledger** restores the records of the plugin's files\nShoko still knows, after a dry run, and skips themes the ledger already has.",
+      "release_notes": "the ledger is never emptied by a guess. A record without a\nShoko file ID whose file is not at its path is kept (\u0022record kept\u0022),\nnever taken as replaced by your own file: 0.3.1 dropped such records when\nShoko\u0027s renamer had moved the files (no files were lost). One scan removes\nat most 10 records (or a fifth of the ledger) unless you confirm on the\npage. New **Rebuild the ledger** restores the records of the plugin\u0027s files\nShoko still knows, after a dry run, and skips themes the ledger already has.",
       "is_meta": false,
       "dependencies": [],
       "archives": [
