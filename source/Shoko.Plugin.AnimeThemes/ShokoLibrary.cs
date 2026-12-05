@@ -11,6 +11,7 @@ using Shoko.Abstractions.Metadata.Services;
 using Shoko.Abstractions.Metadata.Shoko;
 using Shoko.Abstractions.Video;
 using Shoko.Abstractions.Video.Enums;
+using Shoko.Abstractions.Video.Release;
 using Shoko.Abstractions.Video.Services;
 
 namespace Shoko.Plugin.AnimeThemes;
@@ -161,6 +162,10 @@ public sealed class ShokoLibrary(IMetadataService metadata, IVideoService videos
                 if (ReleaseOf(video) is not { } release)
                     continue;
                 var file = PluginLocation(video, release.Basename, out var problem);
+                var credit = video.Episodes.FirstOrDefault(e => e.AnidbEpisodeID == release.AnidbEpisodeID);
+                var slot = RebuildSlot.Resolve(release.Slug, release.Comment, release.Basename, file?.Path, credit is null ? null : CreditTitle(credit));
+                if (file is not null)
+                    problem ??= slot.Problem;
                 result.Add(new PluginFile(
                     video.LocalID,
                     file?.ID,
@@ -170,7 +175,7 @@ public sealed class ShokoLibrary(IMetadataService metadata, IVideoService videos
                     release.VideoID,
                     release.AnidbAnimeID,
                     release.AnidbEpisodeID,
-                    release.Slug,
+                    slot.Slug,
                     release.Basename,
                     release.Creditless,
                     release.Source,
@@ -188,7 +193,7 @@ public sealed class ShokoLibrary(IMetadataService metadata, IVideoService videos
     }
 
     /// <summary>What the plugin's release provider said about a video; null when its release is not the plugin's.</summary>
-    internal sealed record PluginRelease(int VideoID, int AnidbAnimeID, int AnidbEpisodeID, string Slug, string Basename, bool Creditless, string? Source, int? Resolution, bool AudioOnly);
+    internal sealed record PluginRelease(int VideoID, int AnidbAnimeID, int AnidbEpisodeID, string Slug, string Basename, bool Creditless, string? Source, int? Resolution, bool AudioOnly, string? Comment = null);
 
     internal static PluginRelease? ReleaseOf(IVideo video)
     {
@@ -229,9 +234,19 @@ public sealed class ShokoLibrary(IMetadataService metadata, IVideoService videos
             slug ?? string.Empty,
             basename ?? release.OriginalFilename ?? string.Empty,
             creditless ?? release.IsCreditless ?? false,
-            source,
+            source ?? release.Source switch
+            {
+                ReleaseSource.BluRay => "BD",
+                ReleaseSource.Web => "WEB",
+                ReleaseSource.DVD => "DVD",
+                ReleaseSource.VHS => "VHS",
+                ReleaseSource.LaserDisc => "LD",
+                ReleaseSource.TV => "RAW",
+                _ => null,
+            },
             resolution,
-            audio ?? false);
+            audio ?? RebuildSlot.CommentSaysAudio(release.Comment),
+            release.Comment);
 
         static string? Text(JsonElement e, string name)
             => e.TryGetProperty(name, out var p) && p.ValueKind is JsonValueKind.String ? p.GetString() : null;
