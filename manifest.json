@@ -17,6 +17,25 @@
   "is_meta": false,
   "releases": [
     {
+      "version": "0.3.2",
+      "tag": "v0.3.2",
+      "released_at": "2026-12-05T13:34:04.9942947Z",
+      "channel": "Stable",
+      "release_notes": "the ledger is never emptied by a guess. A record without a\nShoko file ID whose file is not at its path is kept (\u0022record kept\u0022),\nnever taken as replaced by your own file: 0.3.1 dropped such records when\nShoko\u0027s renamer had moved the files (no files were lost). One scan removes\nat most 10 records (or a fifth of the ledger) unless you confirm on the\npage. New **Rebuild the ledger** restores the records of the plugin\u0027s files\nShoko still knows, after a dry run, and skips themes the ledger already has.",
+      "is_meta": false,
+      "dependencies": [],
+      "archives": [
+        {
+          "runtime": "any",
+          "abstraction": "6.0.0",
+          "url": "https://github.com/zacaronii/shoko-plugin-animethemes/releases/download/v0.3.2/AnimeThemes-v0.3.2-any.zip",
+          "checksum": "sha256:8bfad90c98cb3452118882e39b14f9fe37684dc805bdf660369dd0b457ffbbb3",
+          "packed_size": 186316,
+          "unpacked_size": 588704
+        }
+      ]
+    },
+    {
       "version": "0.3.1",
       "tag": "v0.3.1",
       "released_at": "2026-11-30T11:17:13.4019277Z",
