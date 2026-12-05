@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Shoko.Abstractions.Metadata.Enums;
@@ -119,6 +120,12 @@ public sealed class ShokoLibrary(IMetadataService metadata, IVideoService videos
                 if (video is null)
                     continue;
                 file ??= video.Files.FirstOrDefault(f => IsEntryPath(entry, f.Path));
+
+                // An entry from before 0.3.1 that Shoko's renamer moved: its video's release is the plugin's
+                // for this very theme, and one location is clearly the plugin's copy.
+                if (file is null && entry.ShokoFileID is null && ReleaseOf(video) is { } release
+                    && release.VideoID == entry.VideoID && release.AnidbAnimeID == entry.AnidbAnimeID && release.AnidbEpisodeID == entry.AnidbEpisodeID)
+                    file = PluginLocation(video, entry.Basename, out _);
                 var path = file?.Path;
                 var changed = entry.ShokoVideoID != video.LocalID
                     || (file is not null && entry.ShokoFileID != file.ID)
@@ -141,6 +148,128 @@ public sealed class ShokoLibrary(IMetadataService metadata, IVideoService videos
                 logger.LogDebug(ex, "AnimeThemes: unable to follow {Path}.", entry.Path);
             }
         }
+    }
+
+    /// <inheritdoc/>
+    public IReadOnlyList<PluginFile> FindPluginFiles()
+    {
+        var result = new List<PluginFile>();
+        foreach (var video in videos.GetAllVideos())
+        {
+            try
+            {
+                if (ReleaseOf(video) is not { } release)
+                    continue;
+                var file = PluginLocation(video, release.Basename, out var problem);
+                result.Add(new PluginFile(
+                    video.LocalID,
+                    file?.ID,
+                    file?.Path,
+                    video.Size,
+                    string.IsNullOrEmpty(video.ED2K) ? null : video.ED2K,
+                    release.VideoID,
+                    release.AnidbAnimeID,
+                    release.AnidbEpisodeID,
+                    release.Slug,
+                    release.Basename,
+                    release.Creditless,
+                    release.Source,
+                    release.Resolution,
+                    release.AudioOnly,
+                    problem));
+            }
+            catch (Exception ex)
+            {
+                logger.LogDebug(ex, "AnimeThemes: unable to read video {VideoID}.", video.LocalID);
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>What the plugin's release provider said about a video; null when its release is not the plugin's.</summary>
+    internal sealed record PluginRelease(int VideoID, int AnidbAnimeID, int AnidbEpisodeID, string Slug, string Basename, bool Creditless, string? Source, int? Resolution, bool AudioOnly);
+
+    internal static PluginRelease? ReleaseOf(IVideo video)
+    {
+        var release = video.ReleaseInfo;
+        if (release is null || !ThemesReleaseProvider.TryParseId(release.ID, out var videoID, out var anime, out var episode))
+            return null;
+        string? slug = null, basename = null, source = null;
+        int? resolution = null;
+        bool? creditless = null, audio = null;
+        if (!string.IsNullOrEmpty(release.Metadata))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(release.Metadata);
+                var root = doc.RootElement;
+                if (root.ValueKind is JsonValueKind.Object)
+                {
+                    slug = Text(root, "slug");
+                    basename = Text(root, "basename");
+                    source = Text(root, "source");
+                    if (root.TryGetProperty("resolution", out var r) && r.ValueKind is JsonValueKind.Number && r.TryGetInt32(out var height))
+                        resolution = height;
+                    if (root.TryGetProperty("creditless", out var c) && c.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                        creditless = c.GetBoolean();
+                    if (root.TryGetProperty("audio_only", out var a) && a.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                        audio = a.GetBoolean();
+                }
+            }
+            catch (JsonException)
+            {
+            }
+        }
+
+        return new PluginRelease(
+            videoID,
+            anime,
+            episode,
+            slug ?? string.Empty,
+            basename ?? release.OriginalFilename ?? string.Empty,
+            creditless ?? release.IsCreditless ?? false,
+            source,
+            resolution,
+            audio ?? false);
+
+        static string? Text(JsonElement e, string name)
+            => e.TryGetProperty(name, out var p) && p.ValueKind is JsonValueKind.String ? p.GetString() : null;
+    }
+
+    /// <summary>
+    /// The plugin's own location of one of its videos: the only one on disk;
+    /// else the one the ledger has, or the one in a drop folder's AnimeThemes
+    /// folder, or the one with the AnimeThemes name, when exactly one fits.
+    /// Otherwise none, so a byte-identical copy of yours is never taken for the plugin's.
+    /// </summary>
+    internal IVideoFile? PluginLocation(IVideo video, string basename, out string? problem)
+    {
+        var onDisk = video.Files.Where(f => !string.IsNullOrEmpty(f.Path) && File.Exists(f.Path)).ToList();
+        problem = null;
+        if (onDisk.Count is 1)
+            return onDisk[0];
+        if (onDisk.Count is 0)
+        {
+            problem = "Shoko has no file of it on disk.";
+            return null;
+        }
+
+        var drops = GetDropFolders().Select(d => Path.Combine(d.Path, "AnimeThemes")).ToList();
+        foreach (var test in new Func<IVideoFile, bool>[]
+        {
+            f => ledger.IsPluginFile(f.Path),
+            f => drops.Any(d => ThemeLedger.SamePath(Path.GetDirectoryName(f.Path) ?? string.Empty, d)),
+            f => basename.Length > 0 && string.Equals(Path.GetFileName(f.Path), basename, StringComparison.Ordinal),
+        })
+        {
+            var fits = onDisk.Where(test).ToList();
+            if (fits.Count is 1)
+                return fits[0];
+        }
+
+        problem = $"Shoko has {onDisk.Count} copies of it and none is clearly the plugin's; left out, so undo never takes yours.";
+        return null;
     }
 
     private IVideoFile? KnownAt(string? path)

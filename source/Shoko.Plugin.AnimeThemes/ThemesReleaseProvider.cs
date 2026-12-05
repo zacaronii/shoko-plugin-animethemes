@@ -131,19 +131,30 @@ public sealed class ThemesReleaseProvider : IReleaseInfoProvider
     /// <summary>Rebuilds a release from an ID this provider gave: animethemes://video/anime-episode.</summary>
     public Task<ReleaseInfo?> GetReleaseInfoById(string releaseId, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrEmpty(releaseId) || !releaseId.StartsWith(IdPrefix, StringComparison.Ordinal))
-            return Task.FromResult<ReleaseInfo?>(null);
-        var parts = releaseId[IdPrefix.Length..].Split('/');
-        if (parts.Length is not 2)
-            return Task.FromResult<ReleaseInfo?>(null);
-        var ids = parts[1].Split('-');
-        if (ids.Length is not 2
-            || !int.TryParse(ids[0], NumberStyles.None, CultureInfo.InvariantCulture, out var anime) || anime <= 0
-            || !int.TryParse(ids[1], NumberStyles.None, CultureInfo.InvariantCulture, out var episode) || episode <= 0)
+        if (!TryParseId(releaseId, out _, out var anime, out var episode))
             return Task.FromResult<ReleaseInfo?>(null);
         var entry = _ledger.FindByCredit(anime, episode);
         return Task.FromResult<ReleaseInfo?>(entry is not null
             ? Build(entry, null)
             : new ReleaseInfo { ID = releaseId, CrossReferences = [ReleaseVideoCrossReference.ForAniDB(episode, anime)] });
+    }
+
+    /// <summary>Reads an ID this provider gave: animethemes://video/anime-episode. The video part may be 0 (unknown).</summary>
+    internal static bool TryParseId(string? releaseId, out int videoID, out int anime, out int episode)
+    {
+        videoID = anime = episode = 0;
+        if (string.IsNullOrEmpty(releaseId) || !releaseId.StartsWith(IdPrefix, StringComparison.Ordinal))
+            return false;
+        var parts = releaseId[IdPrefix.Length..].Split('/');
+        if (parts.Length is not 2)
+            return false;
+        var ids = parts[1].Split('-');
+        if (ids.Length is not 2
+            || !int.TryParse(ids[0], NumberStyles.None, CultureInfo.InvariantCulture, out anime) || anime <= 0
+            || !int.TryParse(ids[1], NumberStyles.None, CultureInfo.InvariantCulture, out episode) || episode <= 0)
+            return false;
+        if (!int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out videoID))
+            videoID = 0;
+        return true;
     }
 }

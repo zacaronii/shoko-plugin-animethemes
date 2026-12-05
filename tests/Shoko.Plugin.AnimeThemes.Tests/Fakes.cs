@@ -240,7 +240,12 @@ internal sealed class FakeLibrary : ILibrary, IDisposable
         return Task.CompletedTask;
     }
 
-    /// <summary>A series with credits "Opening", "Ending" (or the given titles) and episodes 1..episodes owned.</summary>
+    /// <summary>The plugin's files as Shoko knows them, for a ledger rebuild.</summary>
+    public List<PluginFile> PluginFiles { get; } = [];
+
+    public IReadOnlyList<PluginFile> FindPluginFiles() => PluginFiles;
+
+        /// <summary>A series with credits "Opening", "Ending" (or the given titles) and episodes 1..episodes owned.</summary>
     public SeriesSnapshot AddSeries(int anidb, string title, int episodes = 12, IEnumerable<string>? files = null, params CreditEpisode[] credits)
     {
         var dir = Path.Combine(Root, "anime", title);

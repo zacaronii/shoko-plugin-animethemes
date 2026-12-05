@@ -66,7 +66,20 @@ internal static class ThemesPage
             <div class="bar" id="barBox" hidden><div id="bar"></div></div>
             <p id="pace" hidden></p>
             <p id="message" class="muted">Loading…</p>
+            <div id="heldBox" hidden>
+              <p id="heldText" class="warn"></p>
+              <button id="heldYes" class="danger">Yes, let the next scan remove them</button>
+            </div>
             <p id="ledger" class="muted"></p>
+          </div>
+
+          <div class="card">
+            <h2>Ledger</h2>
+            <p class="muted">The plugin keeps a record of every file it wrote, so Undo all can remove them. If records went missing, a rebuild finds the plugin's files Shoko still knows (by the release the plugin gave them) and restores their records. It lists first; nothing changes until you press Restore.</p>
+            <button id="rebuild">Rebuild the ledger</button>
+            <button id="rebuildYes" class="primary" hidden>Restore</button>
+            <p id="rebuildSummary" hidden></p>
+            <details id="rebuildBox" hidden><summary id="rebuildCount"></summary><table id="rebuildList"></table></details>
           </div>
 
           <div class="card">
@@ -148,7 +161,9 @@ internal static class ThemesPage
         (function () {
           "use strict";
           var base = "../../api/plugin/animethemes";
-          var actions = ["Fetch", "Owned", "AlreadyFetched", "Skip", "Superseded"];
+          var actions = ["Fetch", "Owned", "AlreadyFetched", "Skip", "Superseded", "Unknown"];
+          var rebuildActions = ["Restore", "Match", "Duplicate", "LeftOut"];
+          var rebuildLabels = { Restore: "restore", Match: "match", Duplicate: "already has the theme", LeftOut: "left out" };
           var outcomes = ["None", "Downloaded", "Copied", "Failed", "Deferred", "Pending"];
           function apiKey() {
             var q = new URLSearchParams(location.search).get("apikey");
@@ -270,6 +285,15 @@ internal static class ThemesPage
             $("mode").appendChild(el("strong", fetching ? "Scan library downloads what is missing." : "Scan library is a dry run: it lists what it would fetch and writes nothing.", fetching ? "warn" : "ok"));
             var running = g(run, "State") !== "Idle";
             $("scan").disabled = running; $("undo").disabled = running || !g(run, "LedgerCount"); $("stop").disabled = !running;
+            $("rebuild").disabled = running; $("rebuildYes").disabled = running;
+            var held = g(run, "HeldRemovals") || 0;
+            $("heldBox").hidden = running || !held;
+            if (held) {
+              $("heldText").textContent = "The last scan held back " + held + " removal(s) of the plugin's copies: one scan removes at most " + g(run, "RemovalLimit") + " without asking. Check the report (the \"held back\" chip). If it is meant, confirm and the next scan removes them.";
+              $("heldYes").textContent = "Yes, let the next scan remove " + held;
+              $("heldYes").dataset.count = String(held);
+            }
+            renderRebuild(g(run, "Rebuild"), running);
             $("message").textContent = g(run, "Message") || "";
             var total = g(run, "Total") || 0, done = g(run, "Done") || 0;
             $("barBox").hidden = !running; $("bar").style.width = total ? Math.round(100 * done / total) + "%" : "15%";
@@ -296,12 +320,13 @@ internal static class ThemesPage
           }
           // The per-series list: a name filter, one status chip at a time, problems first, rows that open for their themes.
           var shownKind = "all", openSeries = {};
-          var kindsDry = [["fetch", "to fetch"], ["later", "later scan"], ["have", "have"], ["skipped", "skipped"], ["superseded", "superseded"], ["missing", "not on AnimeThemes"]];
-          var kindsLive = [["fetched", "fetched"], ["copied", "copied"], ["had", "already had"], ["skipped", "skipped"], ["failed", "failed"], ["waiting", "waiting"], ["later", "next scan"], ["superseded", "superseded"], ["missing", "not on AnimeThemes"]];
+          var kindsDry = [["fetch", "to fetch"], ["later", "later scan"], ["have", "have"], ["skipped", "skipped"], ["superseded", "superseded"], ["held", "held back"], ["unknown", "record kept"], ["missing", "not on AnimeThemes"]];
+          var kindsLive = [["fetched", "fetched"], ["copied", "copied"], ["had", "already had"], ["skipped", "skipped"], ["failed", "failed"], ["waiting", "waiting"], ["later", "next scan"], ["superseded", "superseded"], ["held", "held back"], ["unknown", "record kept"], ["missing", "not on AnimeThemes"]];
           function kindOf(t, dry, running) {
             var a = action(t), o = outcome(t);
             if (a === "Owned" || a === "AlreadyFetched") return dry ? "have" : "had";
-            if (a === "Superseded") return "superseded";
+            if (a === "Superseded") return g(t, "HeldBack") ? "held" : "superseded";
+            if (a === "Unknown") return "unknown";
             if (o === "Deferred") return "later";
             if (dry) return a === "Fetch" ? "fetch" : "skipped";
             if (o === "Downloaded") return "fetched";
@@ -347,7 +372,7 @@ internal static class ThemesPage
               d.addEventListener("toggle", function () { if (d.open) openSeries[id] = true; else delete openSeries[id]; });
               var sum = el("summary");
               sum.appendChild(el("strong", r.title));
-              var cls = { fetch: "fetch", fetched: "fetch", copied: "fetch", have: "owned", had: "owned", failed: "bad" };
+              var cls = { fetch: "fetch", fetched: "fetch", copied: "fetch", have: "owned", had: "owned", failed: "bad", held: "bad" };
               kinds.forEach(function (k) { if (r.n[k[0]] && k[0] !== "missing") sum.appendChild(el("span", r.n[k[0]] + " " + labels[k[0]], "chip " + (cls[k[0]] || ""))); });
               if (g(p, "Note")) sum.appendChild(el("span", " " + g(p, "Note"), "muted"));
               d.appendChild(sum);
@@ -373,6 +398,24 @@ internal static class ThemesPage
             $("reportCount").textContent = report.length ? report.length + " series (click to open)" : "";
             $("reportBox").hidden = !report.length;
           }
+          function renderRebuild(r, running) {
+            $("rebuildSummary").hidden = !r; $("rebuildBox").hidden = true; $("rebuildYes").hidden = true;
+            if (!r) return;
+            $("rebuildSummary").textContent = g(r, "Summary") || "";
+            var items = g(r, "Items") || [];
+            $("rebuildYes").hidden = running || !g(r, "DryRun") || !((g(r, "Restore") || 0) + (g(r, "Match") || 0));
+            var list = $("rebuildList"); list.textContent = "";
+            items.forEach(function (i) {
+              var a = g(i, "Action"); a = typeof a === "number" ? rebuildActions[a] : a;
+              var tr = el("tr");
+              tr.appendChild(el("td", "AniDB " + g(i, "AnidbAnimeID") + " " + g(i, "Slug"), "slug"));
+              tr.appendChild(el("td", rebuildLabels[a] || a));
+              tr.appendChild(el("td", (g(i, "Path") ? g(i, "Path") + ": " : "") + g(i, "Reason"), a === "LeftOut" ? "muted" : ""));
+              list.appendChild(tr);
+            });
+            $("rebuildCount").textContent = items.length + " file(s) not already in the ledger (click to open)";
+            $("rebuildBox").hidden = !items.length;
+          }
           function load() { return call("GET", "/status").then(function (st) { fail(""); render(st); }).catch(function (e) { fail(e.message); }); }
           $("filter").addEventListener("input", function () { if (state) renderReport(g(state, "Run")); });
           $("ImportPace").addEventListener("change", showPace);
@@ -395,6 +438,11 @@ internal static class ThemesPage
             var t = $("exportText"); t.hidden = false; t.focus(); t.select();
             try { if (navigator.clipboard) navigator.clipboard.writeText(t.value).catch(function () {}); } catch (e) {}
           });
+          $("heldYes").addEventListener("click", function () {
+            call("POST", "/scan?confirmRemovals=" + encodeURIComponent($("heldYes").dataset.count || "0")).then(load).catch(function (e) { fail(e.message); });
+          });
+          $("rebuild").addEventListener("click", function () { call("POST", "/rebuild?dryRun=true").then(load).catch(function (e) { fail(e.message); }); });
+          $("rebuildYes").addEventListener("click", function () { call("POST", "/rebuild?dryRun=false").then(load).catch(function (e) { fail(e.message); }); });
           $("stop").addEventListener("click", function () { call("POST", "/stop").then(load).catch(function (e) { fail(e.message); }); });
           // Shoko's frame does not allow dialogs (no allow-modals), so the confirmation is inline.
           $("undo").addEventListener("click", function () { $("undoConfirm").hidden = false; $("undo").hidden = true; });

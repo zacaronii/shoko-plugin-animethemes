@@ -43,7 +43,9 @@ public static class ScanSummary
         var before = Count(t => t.Action is ThemeAction.AlreadyFetched);
         var skipped = themes.Where(t => t.Action is ThemeAction.Skip && t.Outcome is not FetchOutcome.Failed).ToList();
         var failed = themes.Where(t => t.Outcome is FetchOutcome.Failed).ToList();
-        var superseded = Count(t => t.Action is ThemeAction.Superseded);
+        var superseded = Count(t => t.Action is ThemeAction.Superseded && !t.HeldBack);
+        var held = Count(t => t.Action is ThemeAction.Superseded && t.HeldBack);
+        var unknown = Count(t => t.Action is ThemeAction.Unknown);
         var deferred = Count(t => t.Action is ThemeAction.Fetch && t.Outcome is FetchOutcome.Deferred);
         var had = yours + before;
         var hadDetail = yours > 0 && before > 0 ? $" ({yours} yours, {before} fetched by the plugin before)" : before > 0 ? " (fetched by the plugin before)" : string.Empty;
@@ -68,6 +70,10 @@ public static class ScanSummary
                 parts.Add($"it would skip {skipped.Count} ({Reasons(skipped)})");
             if (superseded > 0)
                 parts.Add($"it would remove {superseded} of the plugin's copies that your own files replace");
+            if (held > 0)
+                parts.Add($"it would hold back {held} removals of the plugin's copies: more than one scan may remove at once, so it would remove none until you confirm");
+            if (unknown > 0)
+                parts.Add($"it would keep {unknown} of the plugin's records it cannot match to a file (rebuild the ledger to match them)");
             var text = "Dry run: " + string.Join("; ", parts) + ".";
             if (pace is not null && download + copy > 0)
                 text += " " + pace;
@@ -87,6 +93,10 @@ public static class ScanSummary
             parts.Add($"failed {failed.Count} ({Reasons(failed)})");
         if (superseded > 0)
             parts.Add($"removed {superseded} of the plugin's copies that your own files replace");
+        if (held > 0)
+            parts.Add($"held back {held} removals of the plugin's copies: more than one scan may remove at once, so none were removed (confirm on the page if it is meant)");
+        if (unknown > 0)
+            parts.Add($"kept {unknown} of the plugin's records it cannot match to a file (rebuild the ledger to match them)");
         if (pending > 0)
         {
             parts.Add(end switch

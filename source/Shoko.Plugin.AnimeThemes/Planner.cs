@@ -23,6 +23,12 @@ public enum ThemeAction
 
     /// <summary>The owner now has their own; the plugin's earlier copy goes (unless changed).</summary>
     Superseded,
+
+    /// <summary>
+    /// The owner has the slot, and the plugin has a record of a copy it
+    /// cannot find (no Shoko file ID, not at its path). The record is kept.
+    /// </summary>
+    Unknown,
 }
 
 /// <summary>What happened to a theme the plan fetches, in a live scan (or, for <see cref="Deferred"/>, would happen).</summary>
@@ -100,6 +106,12 @@ public sealed class ThemeDecision
 
     /// <summary>Whether the local collection has it, so it is copied instead of downloaded.</summary>
     public bool FromLocal { get; set; }
+
+    /// <summary>
+    /// A removal (<see cref="ThemeAction.Superseded"/>) held back because the
+    /// scan would remove more of the plugin's records than it may at once.
+    /// </summary>
+    public bool HeldBack { get; set; }
 
     /// <summary>A short reason for a skip or a failure, for the report's counts ("no AniDB credits entry").</summary>
     public string? ShortReason { get; set; }
@@ -184,8 +196,10 @@ public static class Planner
     /// <param name="anime">Its AnimeThemes anime.</param>
     /// <param name="config">The settings.</param>
     /// <param name="ledger">The plugin's own files.</param>
-    public static void Decide(SeriesPlan plan, SeriesSnapshot series, AtAnime anime, AnimeThemesConfiguration config, ThemeLedger ledger)
+    /// <param name="exists">Whether a file is on disk (default: the real disk).</param>
+    public static void Decide(SeriesPlan plan, SeriesSnapshot series, AtAnime anime, AnimeThemesConfiguration config, ThemeLedger ledger, Func<string, bool>? exists = null)
     {
+        exists ??= File.Exists;
         plan.AnimeThemesSlug = anime.Slug;
         var owned = OwnedSlots(series, ledger.IsPluginFile);
         foreach (var theme in anime.Themes.OrderBy(t => t.Kind).ThenBy(t => t.Number).ThenBy(t => t.Slug, StringComparer.Ordinal))
@@ -197,12 +211,12 @@ public static class Planner
             if (plan.Themes.Any(t => t.Slot == slot))
                 continue;
 
-            var decision = DecideTheme(series, theme, slot, owned, config, ledger);
+            var decision = DecideTheme(series, theme, slot, owned, config, ledger, exists);
             plan.Themes.Add(decision);
         }
     }
 
-    private static ThemeDecision DecideTheme(SeriesSnapshot series, AtTheme theme, CreditSlot slot, IReadOnlySet<CreditSlot> owned, AnimeThemesConfiguration config, ThemeLedger ledger)
+    private static ThemeDecision DecideTheme(SeriesSnapshot series, AtTheme theme, CreditSlot slot, IReadOnlySet<CreditSlot> owned, AnimeThemesConfiguration config, ThemeLedger ledger, Func<string, bool> exists)
     {
         ThemeDecision Make(ThemeAction action, string reason, int? episodeID = null, string? creditTitle = null, AtEntry? entry = null, AtVideo? video = null, string? why = null) => new()
         {
@@ -223,9 +237,12 @@ public static class Planner
         if (owned.Contains(slot))
         {
             var mine = ledger.FindBySlot(series.AnidbAnimeID, slot);
-            return mine is null
-                ? Make(ThemeAction.Owned, $"You have {slot} already; yours wins.")
-                : Make(ThemeAction.Superseded, $"You now have your own {slot}; the plugin's copy is removed so nothing is doubled.", mine.AnidbEpisodeID);
+            if (mine is null)
+                return Make(ThemeAction.Owned, $"You have {slot} already; yours wins.");
+            // Never "replaced" on a guess: the file that looks like yours may be the plugin's own copy, moved.
+            return mine.CanBeChecked(exists)
+                ? Make(ThemeAction.Superseded, $"You now have your own {slot}; the plugin's copy is removed so nothing is doubled.", mine.AnidbEpisodeID)
+                : Make(ThemeAction.Unknown, $"You have {slot}. The plugin's record of its copy has no Shoko file ID and the file is not at its path, so it cannot tell its copy from yours. The record is kept. Rebuild the ledger to match it.", mine.AnidbEpisodeID, why: "plugin's copy not matched in Shoko");
         }
 
         var entry = PickEntry(theme, series.OwnedEpisodes, config);

@@ -36,6 +36,42 @@ public sealed record DropFolder(int ID, string Name, string Path, bool Watched);
 /// <param name="ShokoFileID">Shoko's file location ID, when Shoko knows the file.</param>
 public sealed record LocatedFile(string Path, int? ShokoFileID);
 
+/// <summary>
+/// A file Shoko knows as one of the plugin's: its video's release came from
+/// the plugin's release provider. For rebuilding the ledger.
+/// </summary>
+/// <param name="ShokoVideoID">Shoko's video ID.</param>
+/// <param name="ShokoFileID">Shoko's file location ID of the plugin's copy; null when it cannot be told (see <paramref name="Problem"/>).</param>
+/// <param name="Path">The absolute path of that location.</param>
+/// <param name="Size">The size in bytes.</param>
+/// <param name="Ed2k">The ED2K hash.</param>
+/// <param name="VideoID">The AnimeThemes video ID.</param>
+/// <param name="AnidbAnimeID">The AniDB anime.</param>
+/// <param name="AnidbEpisodeID">The AniDB credits episode.</param>
+/// <param name="Slug">The AnimeThemes theme slug (OP1, ED).</param>
+/// <param name="Basename">The AnimeThemes basename.</param>
+/// <param name="Creditless">Whether the video is creditless.</param>
+/// <param name="Source">The video's source (BD, WEB).</param>
+/// <param name="Resolution">The video's height.</param>
+/// <param name="AudioOnly">Whether it is the audio-only file.</param>
+/// <param name="Problem">Why it cannot be restored (no file on disk, or more than one location and none clearly the plugin's); null when it can.</param>
+public sealed record PluginFile(
+    int ShokoVideoID,
+    int? ShokoFileID,
+    string? Path,
+    long Size,
+    string? Ed2k,
+    int VideoID,
+    int AnidbAnimeID,
+    int AnidbEpisodeID,
+    string Slug,
+    string Basename,
+    bool Creditless,
+    string? Source,
+    int? Resolution,
+    bool AudioOnly,
+    string? Problem);
+
 /// <summary>Shoko, as the plugin uses it. The real one reads Shoko's services; tests use a fake.</summary>
 public interface ILibrary
 {
@@ -56,6 +92,9 @@ public interface ILibrary
 
     /// <summary>Removes a file: through Shoko when Shoko knows it, else from disk.</summary>
     Task Remove(LocatedFile file);
+
+    /// <summary>Every file Shoko knows as one of the plugin's (its release came from the plugin).</summary>
+    IReadOnlyList<PluginFile> FindPluginFiles();
 }
 
 /// <summary>

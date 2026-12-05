@@ -15,7 +15,7 @@ public sealed class RunStatus
     /// <summary>Idle, Running or Stopping.</summary>
     public string State { get; init; } = "Idle";
 
-    /// <summary>Scan or Undo, for the current or last run.</summary>
+    /// <summary>Scan, Undo or Rebuild, for the current or last run.</summary>
     public string? Kind { get; init; }
 
     /// <summary>Whether the run only listed (dry run).</summary>
@@ -71,6 +71,15 @@ public sealed class RunStatus
 
     /// <summary>When the next batch starts, while the scan waits for it.</summary>
     public DateTimeOffset? NextBatchAt { get; init; }
+
+    /// <summary>Removals the last scan held back: more than <see cref="RemovalLimit"/> at once. Confirm on the page to let them go.</summary>
+    public int HeldRemovals { get; init; }
+
+    /// <summary>How many of the plugin's records one scan may remove without asking.</summary>
+    public int RemovalLimit { get; init; }
+
+    /// <summary>The last ledger rebuild, if any since Shoko started.</summary>
+    public RebuildReport? Rebuild { get; init; }
 }
 
 /// <summary>
@@ -146,6 +155,8 @@ public sealed class ThemesService
 
     private DateTimeOffset? _lastBatchAt;
 
+    private RebuildReport? _rebuild;
+
     /// <summary>Creates the service.</summary>
     /// <param name="library">Shoko.</param>
     /// <param name="source">AnimeThemes.</param>
@@ -218,6 +229,9 @@ public sealed class ThemesService
                     Batch = _batch,
                     Batches = _batches,
                     NextBatchAt = _nextBatchAt,
+                    HeldRemovals = _report.Sum(p => p.Themes.Count(t => t.Action is ThemeAction.Superseded && t.HeldBack)),
+                    RemovalLimit = RemovalLimit(_ledger.Entries.Count),
+                    Rebuild = _rebuild,
                 };
             }
         }
@@ -235,10 +249,24 @@ public sealed class ThemesService
 
     /// <summary>Starts a scan; false when something is already running.</summary>
     /// <param name="forceDryRun">Only plan, whatever the settings say (for the needed-files list).</param>
-    public bool StartScan(bool forceDryRun = false) => Start("Scan", token => RunScanAsync(token, forceDryRun), forceDryRun);
+    /// <param name="confirmRemovals">How many removals the admin confirmed on the page; the scan may remove up to this many even over <see cref="RemovalLimit"/>.</param>
+    public bool StartScan(bool forceDryRun = false, int confirmRemovals = 0) => Start("Scan", token => RunScanAsync(token, forceDryRun, confirmRemovals), forceDryRun);
 
     /// <summary>Starts undo all; false when something is already running.</summary>
     public bool StartUndo() => Start("Undo", RunUndoAsync);
+
+    /// <summary>Starts a ledger rebuild from Shoko; false when something is already running.</summary>
+    /// <param name="dryRun">Only list what it would restore.</param>
+    public bool StartRebuild(bool dryRun) => Start("Rebuild", token => RunRebuildAsync(dryRun, token), dryRun);
+
+    /// <summary>Most of the plugin's records one scan removes without asking.</summary>
+    public const int MaxRemovalsPerScan = 10;
+
+    /// <summary>
+    /// How many of the plugin's records one scan may remove without asking:
+    /// 10, or a fifth of the ledger when that is fewer (at least 1).
+    /// </summary>
+    public static int RemovalLimit(int ledgerCount) => Math.Min(MaxRemovalsPerScan, Math.Max(1, ledgerCount / 5));
 
     /// <summary>Asks the running scan or undo to stop after the current step.</summary>
     public bool Stop()
@@ -263,14 +291,24 @@ public sealed class ThemesService
             _cts = new CancellationTokenSource();
             _state = "Running";
             _kind = kind;
-            _dryRun = kind is "Scan" && (forceDryRun || !_config().MayFetch);
+            _dryRun = kind switch
+            {
+                "Scan" => forceDryRun || !_config().MayFetch,
+                "Rebuild" => forceDryRun,
+                _ => false,
+            };
             _started = _time.GetUtcNow();
             _finished = null;
             _done = 0;
             _total = 0;
             _fetched = 0;
             _removed = 0;
-            _message = kind is "Scan" ? "Reading the library…" : "Removing the plugin's files…";
+            _message = kind switch
+            {
+                "Scan" => "Reading the library…",
+                "Rebuild" => "Looking for the plugin's files in Shoko…",
+                _ => "Removing the plugin's files…",
+            };
             if (kind is "Scan")
             {
                 _report = [];
@@ -377,7 +415,7 @@ public sealed class ThemesService
     /// Scans the library: finds each series on AnimeThemes, decides per theme
     /// and, when enabled and not a dry run, fetches what is missing.
     /// </summary>
-    internal async Task RunScanAsync(CancellationToken cancellationToken, bool forceDryRun = false)
+    internal async Task RunScanAsync(CancellationToken cancellationToken, bool forceDryRun = false, int confirmRemovals = 0)
     {
         var config = _config();
         var mayFetch = config.MayFetch && !forceDryRun;
@@ -410,6 +448,8 @@ public sealed class ThemesService
 
             plans.Add(plan);
         }
+
+        HoldMassRemovals(plans, confirmRemovals);
 
         // What a live scan writes: every theme to fetch, except downloads over the per-scan limit
         // (copies from the local collection are not limited). A dry run works it out the same way.
@@ -460,6 +500,27 @@ public sealed class ThemesService
         }
 
         await Fetch(plans, writes, batches, pace, config, local, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The guard against a mass removal: when one scan would remove more of
+    /// the plugin's records than <see cref="RemovalLimit"/> (and more than the
+    /// admin confirmed), it removes none and says so.
+    /// </summary>
+    private void HoldMassRemovals(List<SeriesPlan> plans, int confirmRemovals)
+    {
+        var drops = plans.SelectMany(p => p.Themes).Where(t => t.Action is ThemeAction.Superseded).ToList();
+        var ledger = _ledger.Entries.Count;
+        var limit = RemovalLimit(ledger);
+        if (drops.Count <= limit || drops.Count <= confirmRemovals)
+            return;
+        foreach (var t in drops)
+        {
+            t.HeldBack = true;
+            t.Reason = $"You have your own {t.Slot}. Held back: this scan would remove {drops.Count} of the plugin's copies at once, more than {limit}, so it removes none. Check the report, then confirm on the page if it is meant.";
+        }
+
+        _logger.LogWarning("AnimeThemes: the scan would remove {Count} of the plugin's {Ledger} recorded files at once (the limit is {Limit}); none removed. Check the report and confirm on the page if it is meant.", drops.Count, ledger, limit);
     }
 
     private sealed record Hit(AtAnime Anime, string Site, int Others);
@@ -527,7 +588,7 @@ public sealed class ThemesService
 
         // The owner's own file arrived for a slot the plugin filled: the plugin's copy goes. First, so a paced import does not hold it up.
         var removed = 0;
-        foreach (var (plan, theme) in plans.SelectMany(p => p.Themes.Where(t => t.Action is ThemeAction.Superseded).Select(t => (p, t))))
+        foreach (var (plan, theme) in plans.SelectMany(p => p.Themes.Where(t => t.Action is ThemeAction.Superseded && !t.HeldBack).Select(t => (p, t))))
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (_ledger.FindBySlot(plan.AnidbAnimeID, theme.Slot) is not { } entry)
@@ -537,10 +598,13 @@ public sealed class ThemesService
             {
                 RemoveOutcome.Removed => $"You now have your own {theme.Slot}; the plugin's copy was removed.",
                 RemoveOutcome.Gone => $"You now have your own {theme.Slot}; the plugin's copy was already gone.",
+                RemoveOutcome.Unknown => $"You have {theme.Slot}. The plugin could not find its copy, so its record is kept. Rebuild the ledger to match it.",
                 _ => $"You now have your own {theme.Slot}; the plugin's copy was changed since, so it was kept. Remove it by hand if you like.",
             };
             if (outcome is RemoveOutcome.Removed)
                 removed++;
+            else if (outcome is RemoveOutcome.Unknown)
+                theme.Action = ThemeAction.Unknown;
         }
 
         foreach (var (_, theme) in writes)
@@ -857,6 +921,9 @@ public sealed class ThemesService
 
         /// <summary>It changed since the plugin wrote it; kept.</summary>
         Changed,
+
+        /// <summary>Not found, and the entry cannot be checked (<see cref="LedgerEntry.CanBeChecked"/>); the record is kept.</summary>
+        Unknown,
     }
 
     /// <summary>
@@ -868,7 +935,7 @@ public sealed class ThemesService
         var entries = _ledger.Entries;
         lock (_lock)
             _total = entries.Count;
-        int removed = 0, gone = 0, kept = 0;
+        int removed = 0, gone = 0, kept = 0, unknown = 0;
         foreach (var entry in entries)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -876,6 +943,7 @@ public sealed class ThemesService
             {
                 case RemoveOutcome.Removed: removed++; break;
                 case RemoveOutcome.Gone: gone++; break;
+                case RemoveOutcome.Unknown: unknown++; break;
                 default: kept++; break;
             }
 
@@ -887,7 +955,8 @@ public sealed class ThemesService
         }
 
         SetMessage($"Undo: removed {removed} file(s)" + (gone > 0 ? $", {gone} were already gone" : string.Empty)
-            + (kept > 0 ? $", kept {kept} that changed since the plugin wrote them" : string.Empty) + ".");
+            + (kept > 0 ? $", kept {kept} that changed since the plugin wrote them" : string.Empty)
+            + (unknown > 0 ? $", kept the records of {unknown} it could not find (rebuild the ledger to match them)" : string.Empty) + ".");
     }
 
     internal async Task<RemoveOutcome> RemoveIfUnchanged(LedgerEntry entry, CancellationToken cancellationToken)
@@ -895,6 +964,9 @@ public sealed class ThemesService
         var located = _library.Locate(entry);
         if (located is null || !File.Exists(located.Path))
         {
+            // Without Shoko's file ID the file may only have moved: never drop the record on a guess.
+            if (!entry.CanBeChecked(File.Exists))
+                return RemoveOutcome.Unknown;
             _ledger.Remove(entry);
             return RemoveOutcome.Gone;
         }
@@ -912,5 +984,141 @@ public sealed class ThemesService
         _ledger.Remove(entry);
         _logger.LogInformation("AnimeThemes: removed {Path}.", located.Path);
         return RemoveOutcome.Removed;
+    }
+
+    /// <summary>
+    /// Rebuilds the ledger from Shoko: the plugin's files Shoko still knows
+    /// (their release came from the plugin) that the ledger lacks get their
+    /// record back, so undo covers them again. A record that cannot be
+    /// checked gets its Shoko IDs. A theme the ledger already has is left out.
+    /// </summary>
+    internal async Task RunRebuildAsync(bool dryRun, CancellationToken cancellationToken)
+    {
+        var report = new RebuildReport { DryRun = dryRun };
+        var files = _library.FindPluginFiles()
+            .OrderBy(f => f.AnidbAnimeID).ThenBy(f => f.AnidbEpisodeID).ThenBy(f => f.ShokoVideoID)
+            .ToList();
+        report.Found = files.Count;
+        lock (_lock)
+        {
+            _total = files.Count;
+            _rebuild = null;
+        }
+
+        var themes = new HashSet<(int, int)>();
+        foreach (var f in files)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var item = await RebuildOne(f, themes, dryRun, report, cancellationToken).ConfigureAwait(false);
+            if (item is not null)
+                report.Items.Add(item);
+            lock (_lock)
+            {
+                _done++;
+                _message = (dryRun ? "Checking" : "Restoring") + $" the plugin's files in Shoko ({_done} of {_total})…";
+            }
+        }
+
+        report.FinishedAt = _time.GetUtcNow();
+        if (!dryRun && report.Restore + report.Match > 0)
+            _logger.LogInformation("AnimeThemes: ledger rebuild restored {Restored} record(s) and matched {Matched}.", report.Restore, report.Match);
+        lock (_lock)
+        {
+            _rebuild = report;
+            _message = report.Summary;
+        }
+    }
+
+    private async Task<RebuildItem?> RebuildOne(PluginFile f, HashSet<(int, int)> themes, bool dryRun, RebuildReport report, CancellationToken cancellationToken)
+    {
+        var slot = RebuildReport.SlotOfSlug(f.Slug);
+        RebuildItem Item(RebuildAction action, string reason) => new()
+        {
+            Action = action,
+            Path = f.Path,
+            AnidbAnimeID = f.AnidbAnimeID,
+            AnidbEpisodeID = f.AnidbEpisodeID,
+            Slug = f.Slug,
+            Reason = reason,
+        };
+
+        if (f.Problem is not null || f.ShokoFileID is not { } fileID || string.IsNullOrEmpty(f.Path))
+            return Item(RebuildAction.LeftOut, f.Problem ?? "Shoko has no file of it on disk.");
+        if (_ledger.FindByFileID(fileID) is not null || _ledger.IsPluginFile(f.Path))
+        {
+            report.AlreadyInLedger++;
+            return null;
+        }
+
+        var key = (f.AnidbAnimeID, f.AnidbEpisodeID);
+        var first = themes.Add(key);
+        if (_ledger.FindByCredit(f.AnidbAnimeID, f.AnidbEpisodeID) is { } kept)
+        {
+            // A record that cannot be checked, for this very AnimeThemes video: this is its file.
+            if (first && !kept.CanBeChecked(File.Exists) && kept.VideoID == f.VideoID && kept.Size == f.Size)
+            {
+                if (!dryRun)
+                {
+                    _ledger.Update(kept, e =>
+                    {
+                        e.ShokoFileID = fileID;
+                        e.ShokoVideoID = f.ShokoVideoID;
+                        e.CurrentPath = ThemeLedger.SamePath(f.Path, e.Path) ? null : f.Path;
+                        if (!string.IsNullOrEmpty(f.Ed2k))
+                            e.Ed2k = f.Ed2k;
+                    });
+                }
+
+                return Item(RebuildAction.Match, dryRun ? "Would fill in the kept record's Shoko IDs." : "Filled in the kept record's Shoko IDs.");
+            }
+
+            return Item(RebuildAction.Duplicate, "The ledger already has a file for this theme; this one is left out.");
+        }
+
+        if (!first)
+            return Item(RebuildAction.Duplicate, "Shoko has another of the plugin's files for this theme; only one is restored.");
+        if (slot is null)
+            return Item(RebuildAction.LeftOut, "Its release has no theme slug.");
+        if (dryRun)
+            return Item(RebuildAction.Restore, "Would restore its record.");
+
+        string sha;
+        try
+        {
+            var size = new FileInfo(f.Path).Length;
+            if (size != f.Size)
+                return Item(RebuildAction.LeftOut, "Its size on disk differs from Shoko's.");
+            sha = await ThemeLedger.HashFile(f.Path, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(ex, "AnimeThemes: unable to read {Path} for the ledger rebuild.", f.Path);
+            return Item(RebuildAction.LeftOut, "It could not be read.");
+        }
+
+        var added = _ledger.TryAdd(new LedgerEntry
+        {
+            Path = f.Path,
+            Size = f.Size,
+            Sha256 = sha,
+            Ed2k = f.Ed2k,
+            ShokoVideoID = f.ShokoVideoID,
+            ShokoFileID = fileID,
+            AnidbAnimeID = f.AnidbAnimeID,
+            AnidbEpisodeID = f.AnidbEpisodeID,
+            Kind = slot.Value.Kind,
+            Number = slot.Value.Number,
+            Slug = f.Slug,
+            VideoID = f.VideoID,
+            Basename = f.Basename,
+            Creditless = f.Creditless,
+            Source = f.Source,
+            Resolution = f.Resolution,
+            AudioOnly = f.AudioOnly,
+            WrittenAt = _time.GetUtcNow(),
+        });
+        return added
+            ? Item(RebuildAction.Restore, "Restored its record.")
+            : Item(RebuildAction.Duplicate, "The ledger already has a file for this theme; this one is left out.");
     }
 }

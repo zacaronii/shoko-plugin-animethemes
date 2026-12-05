@@ -77,12 +77,32 @@ public class ThemesController(ThemesService service, ILibrary library, IUserServ
     }
 
     /// <summary>Starts a scan (a dry run unless enabled and dry run is off, or <paramref name="dryRun"/> is set).</summary>
+    /// <param name="dryRun">Only plan, whatever the settings say.</param>
+    /// <param name="confirmRemovals">
+    /// The number of removals the last scan held back, confirmed by the
+    /// admin: this scan may remove up to that many of the plugin's copies at
+    /// once. 0 keeps the guard.
+    /// </param>
     [HttpPost("scan")]
-    public ActionResult Scan([FromQuery] bool dryRun = false)
+    public ActionResult Scan([FromQuery] bool dryRun = false, [FromQuery] int confirmRemovals = 0)
     {
         if (Refuse() is { } refused)
             return refused;
-        return service.StartScan(dryRun) ? Accepted() : Conflict(new PageError("A scan or undo is already running."));
+        return service.StartScan(dryRun, Math.Max(0, confirmRemovals)) ? Accepted() : Conflict(new PageError("A scan or undo is already running."));
+    }
+
+    /// <summary>
+    /// Rebuilds the ledger from Shoko: restores the records of the plugin's
+    /// files Shoko still knows, so undo covers them again. A dry run unless
+    /// <paramref name="dryRun"/> is false; the result is in status (Run.Rebuild).
+    /// </summary>
+    /// <param name="dryRun">Only list what it would restore (the default).</param>
+    [HttpPost("rebuild")]
+    public ActionResult Rebuild([FromQuery] bool dryRun = true)
+    {
+        if (Refuse() is { } refused)
+            return refused;
+        return service.StartRebuild(dryRun) ? Accepted() : Conflict(new PageError("A scan, undo or rebuild is already running."));
     }
 
     /// <summary>The files the last scan's plan still needs, with sizes and totals.</summary>

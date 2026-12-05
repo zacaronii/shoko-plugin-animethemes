@@ -4,6 +4,7 @@ using Moq;
 using Shoko.Abstractions.Metadata.Services;
 using Shoko.Abstractions.Metadata.Shoko;
 using Shoko.Abstractions.Video;
+using Shoko.Abstractions.Video.Release;
 using Shoko.Abstractions.Video.Services;
 
 namespace Shoko.Plugin.AnimeThemes.Tests;
@@ -124,6 +125,110 @@ public sealed class LocateTests : IDisposable
         library.GetSeries();
         Assert.Equal(moved, ledger.Entries[0].CurrentPath);
         Assert.Equal(new LocatedFile(moved, 2), library.Locate(ledger.Entries[0]));
+    }
+
+    /// <summary>Video 7's release came from the plugin, for AnimeThemes video 42 on AniDB 100 episode 1001.</summary>
+    private void PluginRelease()
+    {
+        var release = new Mock<IReleaseInfo>();
+        release.SetupGet(r => r.ID).Returns("animethemes://42/100-1001");
+        release.SetupGet(r => r.ProviderName).Returns("AnimeThemes");
+        release.SetupGet(r => r.Metadata).Returns("""{"slug":"OP1","video_id":42,"basename":"show-OP1.webm","resolution":1080,"source":"BD","creditless":true,"audio_only":false}""");
+        _video.SetupGet(v => v.ReleaseInfo).Returns(release.Object);
+        _video.SetupGet(v => v.Size).Returns(10);
+        _videos.Setup(s => s.GetAllVideos()).Returns(() => [_video.Object]);
+    }
+
+    private static LedgerEntry OldEntry(string path) => new()
+    {
+        Path = path, Size = 10, Sha256 = "x", ShokoVideoID = 7,
+        AnidbAnimeID = 100, AnidbEpisodeID = 1001, Kind = ThemeKind.OP, Number = 1, Slug = "OP1", VideoID = 42, Basename = "show-OP1.webm",
+    };
+
+    [Fact]
+    public void FindsThePluginsFilesByTheirRelease()
+    {
+        PluginRelease();
+        var moved = Location(2, "anime/Show/Show - Opening 1.webm");
+        var (library, _) = Library(new LedgerEntry { Path = "/elsewhere/other.webm", Size = 1 });
+
+        var file = Assert.Single(library.FindPluginFiles());
+
+        Assert.Null(file.Problem);
+        Assert.Equal(2, file.ShokoFileID);
+        Assert.Equal(moved, file.Path);
+        Assert.Equal((42, 100, 1001, "OP1", "show-OP1.webm"), (file.VideoID, file.AnidbAnimeID, file.AnidbEpisodeID, file.Slug, file.Basename));
+        Assert.True(file.Creditless);
+        Assert.Equal("BD", file.Source);
+    }
+
+    [Fact]
+    public void NeverPicksOneOfSeveralCopiesOnAGuess()
+    {
+        PluginRelease();
+        Location(1, "anime/Show/Show - NCOP1.webm");
+        Location(2, "anime/Show/Show - Opening 1.webm");
+        var (library, _) = Library(new LedgerEntry { Path = "/elsewhere/other.webm", Size = 1 });
+
+        var file = Assert.Single(library.FindPluginFiles());
+
+        Assert.Null(file.ShokoFileID);
+        Assert.Contains("none is clearly the plugin's", file.Problem);
+    }
+
+    [Fact]
+    public void OfSeveralCopiesTakesTheOneWithTheAnimeThemesName()
+    {
+        PluginRelease();
+        Location(1, "anime/Show/Show - NCOP1.webm");
+        var mine = Location(2, "anime/Show/show-OP1.webm");
+        var (library, _) = Library(new LedgerEntry { Path = "/elsewhere/other.webm", Size = 1 });
+
+        Assert.Equal(mine, Assert.Single(library.FindPluginFiles()).Path);
+    }
+
+    [Fact]
+    public void LeavesOutVideosWhoseReleaseIsNotThePlugins()
+    {
+        Location(1, "anime/Show/Show - 01.mkv");
+        var release = new Mock<IReleaseInfo>();
+        release.SetupGet(r => r.ID).Returns("anidb://12345");
+        _video.SetupGet(v => v.ReleaseInfo).Returns(release.Object);
+        _videos.Setup(s => s.GetAllVideos()).Returns(() => [_video.Object]);
+        var (library, _) = Library(new LedgerEntry { Path = "/elsewhere/other.webm", Size = 1 });
+
+        Assert.Empty(library.FindPluginFiles());
+    }
+
+    [Fact]
+    public void SyncFillsTheFileIDOfAnOldEntryTheRenamerMoved()
+    {
+        PluginRelease();
+        var written = Path.Combine(_root, "drop/AnimeThemes/show-OP1.webm");
+        var moved = Location(2, "anime/Show/Show - Opening 1.webm");
+        var (library, ledger) = Library(OldEntry(written));
+
+        library.GetSeries();
+
+        var entry = Assert.Single(ledger.Entries);
+        Assert.Equal(2, entry.ShokoFileID);
+        Assert.Equal(moved, entry.CurrentPath);
+    }
+
+    [Fact]
+    public void SyncLeavesAnOldEntryUnknownWhenTheCopyIsNotClear()
+    {
+        PluginRelease();
+        Location(1, "anime/Show/Show - NCOP1.webm");
+        Location(2, "anime/Show/Show - Opening 1.webm");
+        var (library, ledger) = Library(OldEntry(Path.Combine(_root, "drop/AnimeThemes/show-OP1.webm")));
+
+        library.GetSeries();
+
+        var entry = Assert.Single(ledger.Entries);
+        Assert.Null(entry.ShokoFileID);
+        Assert.Null(entry.CurrentPath);
+        Assert.False(entry.CanBeChecked(File.Exists));
     }
 
     public void Dispose()
