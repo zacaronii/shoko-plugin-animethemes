@@ -252,4 +252,94 @@ public class PaceTests
         Assert.Equal(ScanEnd.Done, status.LastScanEnd);
         Assert.Equal(2, status.Report.SelectMany(p => p.Themes).Count(t => t.Action is ThemeAction.AlreadyFetched));
     }
+
+    /// <summary>How a download can break: no connection, no answer in time, a connection that dies without a word, one that is cut.</summary>
+    public static TheoryData<string> Breaks => ["refused", "timeout", "stalled", "cut"];
+
+    [Theory(Timeout = 20_000)]
+    [MemberData(nameof(Breaks))]
+    public async Task ABrokenDownloadFailsThatThemeOnly_AndTheLaterBatchesGoOn(string how)
+    {
+        using var h = new Harness();
+        Shows(h, 3);
+        Custom(h, size: 2, minutes: 30);
+        h.Fetching();
+        h.Api.Broken["https://v.animethemes.moe/s100-OP1.webm"] = () => how switch
+        {
+            "refused" => throw new HttpRequestException("Name or service not known"),
+            "timeout" => throw new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout"),
+            "stalled" => StalledBody.Response(new byte[8]),
+            _ => new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StreamContent(new CountingStream(new MemoryStream(new byte[32]), n => { if (n is 0) throw new HttpIOException(HttpRequestError.ResponseEnded); })) },
+        };
+
+        var status = await h.Scan();
+
+        Assert.Equal(ScanEnd.Done, status.LastScanEnd);
+        Assert.Equal(5, status.Fetched);
+        Assert.Equal(3, status.Batch);
+        var failed = Assert.Single(status.Report.SelectMany(p => p.Themes), t => t.Outcome is FetchOutcome.Failed);
+        Assert.Equal("AnimeThemes refused or failed", failed.ShortReason);
+        Assert.Equal(5, h.DropFiles.Count()); // no partial file
+
+        // The next scan gets it.
+        h.Api.Broken.Clear();
+        Assert.Equal(1, (await h.Scan()).Fetched);
+    }
+
+    [Fact]
+    public async Task StopInTheMiddleOfABatchKeepsThePace()
+    {
+        using var h = new Harness();
+        Shows(h, 2);
+        Custom(h, size: 4, minutes: 30);
+        h.Fetching();
+        var stop = true;
+        h.NewService(async (span, ct) =>
+        {
+            // The pause after the first download: Stop is pressed here.
+            if (stop)
+            {
+                h.Service.Stop();
+                ct.ThrowIfCancellationRequested();
+            }
+
+            await h.Wait(span, ct);
+        });
+
+        Assert.Equal(ScanEnd.Stopped, (await h.Scan()).LastScanEnd);
+        Assert.Single(h.Ledger.Entries);
+
+        stop = false;
+        h.Clock.Now += TimeSpan.FromMinutes(10);
+        await h.Scan();
+
+        Assert.Equal(4, h.Ledger.Entries.Count);
+        Assert.Equal([TimeSpan.FromMinutes(20)], h.BatchWaits);
+    }
+
+    [Fact]
+    public async Task ARestartInTheMiddleOfABatchKeepsThePace()
+    {
+        using var h = new Harness(keepScans: true);
+        Shows(h, 2);
+        Custom(h, size: 4, minutes: 30);
+        h.Fetching();
+        var waiting = new TaskCompletionSource();
+        h.NewService(async (_, ct) =>
+        {
+            waiting.TrySetResult();
+            await Task.Delay(Timeout.Infinite, ct);
+        });
+        var dying = h.Service;
+        Assert.True(dying.StartScan());
+        await waiting.Task;
+
+        h.Clock.Now += TimeSpan.FromMinutes(10);
+        h.NewService();
+        await h.Scan();
+
+        Assert.Equal([TimeSpan.FromMinutes(20)], h.BatchWaits);
+        dying.Stop();
+        await dying.Running;
+    }
 }

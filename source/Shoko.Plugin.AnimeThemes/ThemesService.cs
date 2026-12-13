@@ -649,6 +649,7 @@ public sealed class ThemesService
 
             lock (_lock)
                 _batch = i + 1;
+            var writtenBefore = written;
             foreach (var (plan, theme) in batches[i])
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -671,6 +672,12 @@ public sealed class ThemesService
                 {
                     written++;
                     theme.Outcome = downloaded ? FetchOutcome.Downloaded : FetchOutcome.Copied;
+
+                    // The pace counts from here already, should the batch be cut short by Stop or a restart.
+                    lock (_lock)
+                        _lastBatchAt = _time.GetUtcNow();
+                    if (written == writtenBefore + 1)
+                        Persist();
                 }
                 else
                 {
@@ -800,6 +807,7 @@ public sealed class ThemesService
             return false;
         }
 
+        RemoveLeftovers(dir, name);
         var temp = target + "." + Guid.NewGuid().ToString("N")[..8] + ".part";
         var overNetwork = false;
         try
@@ -907,6 +915,31 @@ public sealed class ThemesService
             catch (IOException)
             {
             }
+        }
+    }
+
+    /// <summary>
+    /// Removes the partial files of this very theme that a killed Shoko left:
+    /// the theme's file name, then the eight characters and <c>.part</c> that
+    /// <see cref="FetchOne"/> adds, in the plugin's own folder.
+    /// </summary>
+    private void RemoveLeftovers(string dir, string name)
+    {
+        try
+        {
+            if (!Directory.Exists(dir))
+                return;
+            foreach (var file in Directory.EnumerateFiles(dir, "*.part").ToList())
+            {
+                var rest = Path.GetFileName(file);
+                if (rest.Length == name.Length + 14 && rest.StartsWith(name + ".", StringComparison.Ordinal) && rest[^5] is '.'
+                    && rest.AsSpan(name.Length + 1, 8).IndexOfAnyExcept("0123456789abcdef") < 0)
+                    File.Delete(file);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogDebug(ex, "AnimeThemes: unable to remove partial files in {Folder}.", dir);
         }
     }
 

@@ -65,6 +65,9 @@ public sealed class AnimeThemesClient : IAnimeThemesSource
     /// <summary>The host AnimeThemes serves files from, and its subdomains (v., a.).</summary>
     public const string FileHost = "animethemes.moe";
 
+    /// <summary>The longest a 429 holds requests back, whatever its Retry-After says.</summary>
+    internal static readonly TimeSpan MaxRetryAfter = TimeSpan.FromMinutes(10);
+
     private const int BatchSize = 25;
 
     private readonly Func<HttpClient> _api;
@@ -131,6 +134,9 @@ public sealed class AnimeThemesClient : IAnimeThemesSource
     /// <summary>The cap when no size is known; tests lower it.</summary>
     internal long UnknownSizeCap { get; init; } = MaxUnknownSize;
 
+    /// <summary>How long a download may send nothing before it is given up; tests lower it.</summary>
+    internal TimeSpan StallLimit { get; init; } = StallGuard.Limit;
+
     /// <summary>Whether an address is https on AnimeThemes' own hosts (animethemes.moe and its subdomains).</summary>
     public static bool IsAnimeThemesFile(Uri uri)
         => uri.IsAbsoluteUri
@@ -148,7 +154,7 @@ public sealed class AnimeThemesClient : IAnimeThemesSource
         var limit = expectedSize > 0 ? expectedSize : UnknownSizeCap;
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         using var client = _download();
-        using var response = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+        using var response = await Reach(() => client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cancellationToken), cancellationToken).ConfigureAwait(false);
         if (response.StatusCode is HttpStatusCode.TooManyRequests)
         {
             _gate.PauseFor(RetryAfter(response));
@@ -166,7 +172,7 @@ public sealed class AnimeThemesClient : IAnimeThemesSource
         var buffer = new byte[1 << 16];
         long size = 0;
         int read;
-        while ((read = await source.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
+        while ((read = await Read().ConfigureAwait(false)) > 0)
         {
             if (size + read > limit)
                 throw new AnimeThemesUnavailableException($"Downloading {uri.AbsolutePath} stopped: more than the {limit} bytes expected.");
@@ -176,6 +182,36 @@ public sealed class AnimeThemesClient : IAnimeThemesSource
         }
 
         return (size, Convert.ToHexStringLower(sha.GetHashAndReset()));
+
+        // Only the reading: an error of the target is not AnimeThemes' fault.
+        async Task<int> Read()
+        {
+            try
+            {
+                return await StallGuard.ReadAsync(source, buffer, StallLimit, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is IOException or HttpRequestException)
+            {
+                throw new AnimeThemesUnavailableException($"Downloading {uri.AbsolutePath} broke off: {ex.Message}", ex);
+            }
+        }
+    }
+
+    /// <summary>Sends a request; no connection or no answer in time is AnimeThemes being unavailable.</summary>
+    private static async Task<HttpResponseMessage> Reach(Func<Task<HttpResponseMessage>> send, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await send().ConfigureAwait(false);
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new AnimeThemesUnavailableException("AnimeThemes could not be reached: " + ex.Message, ex);
+        }
+        catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new AnimeThemesUnavailableException("AnimeThemes did not answer in time.", ex);
+        }
     }
 
     private async Task<string> PostString(string body, CancellationToken cancellationToken)
@@ -183,24 +219,10 @@ public sealed class AnimeThemesClient : IAnimeThemesSource
         for (var attempt = 0; ; attempt++)
         {
             await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-            HttpResponseMessage response;
-            try
-            {
-                using var request = new HttpRequestMessage(HttpMethod.Post, _baseUrl().TrimEnd('/') + "/");
-                request.Headers.Accept.ParseAdd("application/json");
-                request.Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json");
-                response = await _api().SendAsync(request, cancellationToken).ConfigureAwait(false);
-            }
-            catch (HttpRequestException ex)
-            {
-                throw new AnimeThemesUnavailableException("AnimeThemes could not be reached: " + ex.Message, ex);
-            }
-            catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
-            {
-                throw new AnimeThemesUnavailableException("AnimeThemes did not answer in time.", ex);
-            }
-
-            using (response)
+            using var request = new HttpRequestMessage(HttpMethod.Post, _baseUrl().TrimEnd('/') + "/");
+            request.Headers.Accept.ParseAdd("application/json");
+            request.Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json");
+            using (var response = await Reach(() => _api().SendAsync(request, cancellationToken), cancellationToken).ConfigureAwait(false))
             {
                 if (response.StatusCode is HttpStatusCode.TooManyRequests && attempt < 3)
                 {
@@ -217,11 +239,12 @@ public sealed class AnimeThemesClient : IAnimeThemesSource
 
     private static TimeSpan RetryAfter(HttpResponseMessage response)
     {
+        var wait = TimeSpan.FromSeconds(60);
         if (response.Headers.RetryAfter?.Delta is { } delta)
-            return delta;
-        if (response.Headers.RetryAfter?.Date is { } date && date > DateTimeOffset.UtcNow)
-            return date - DateTimeOffset.UtcNow;
-        return TimeSpan.FromSeconds(60);
+            wait = delta;
+        else if (response.Headers.RetryAfter?.Date is { } date && date > DateTimeOffset.UtcNow)
+            wait = date - DateTimeOffset.UtcNow;
+        return wait < MaxRetryAfter ? wait : MaxRetryAfter;
     }
 }
 

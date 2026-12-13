@@ -25,6 +25,9 @@ internal sealed class FakeAnimeThemes : HttpMessageHandler
 
     public Queue<Func<HttpResponseMessage>> Interjections { get; } = new();
 
+    /// <summary>Answers for a file's address, ahead of its bytes.</summary>
+    public Dictionary<string, Func<HttpResponseMessage>> Broken { get; } = [];
+
     /// <summary>Bytes the client read of each served file.</summary>
     public Dictionary<string, long> BytesRead { get; } = [];
 
@@ -121,6 +124,9 @@ internal sealed class FakeAnimeThemes : HttpMessageHandler
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(answer.ToJsonString(), Encoding.UTF8, "application/json") });
         }
 
+        if (Broken.TryGetValue(uri.AbsoluteUri, out var broken))
+            return Task.FromResult(broken());
+
         if (Files.TryGetValue(uri.AbsoluteUri, out var bytes))
         {
             // A stream without a length, as a chunked response; counts what the client reads.
@@ -134,7 +140,7 @@ internal sealed class FakeAnimeThemes : HttpMessageHandler
     }
 
     public AnimeThemesClient Client(RequestGate? gate = null)
-        => new(() => new HttpClient(this, disposeHandler: false), () => new HttpClient(this, disposeHandler: false), () => Api, gate ?? FreeGate()) { UnknownSizeCap = UnknownSizeCap };
+        => new(() => new HttpClient(this, disposeHandler: false), () => new HttpClient(this, disposeHandler: false), () => Api, gate ?? FreeGate()) { UnknownSizeCap = UnknownSizeCap, StallLimit = TimeSpan.FromMilliseconds(50) };
 
     public static RequestGate FreeGate() => new(() => 90, TimeProvider.System, (_, _) => Task.CompletedTask);
 }
@@ -175,6 +181,45 @@ internal sealed class CountingStream(Stream inner, Action<int> onRead) : Stream
             inner.Dispose();
         base.Dispose(disposing);
     }
+}
+
+/// <summary>A body whose connection dies after the first bytes: the next read never ends, unless cancelled.</summary>
+internal sealed class StalledBody(byte[] first) : Stream
+{
+    private bool _sent;
+
+    public static HttpResponseMessage Response(byte[] first) => new(HttpStatusCode.OK) { Content = new StreamContent(new StalledBody(first)) };
+
+    public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+    {
+        if (_sent)
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+        _sent = true;
+        first.CopyTo(buffer);
+        return first.Length;
+    }
+
+    public override bool CanRead => true;
+
+    public override bool CanSeek => false;
+
+    public override bool CanWrite => false;
+
+    public override long Length => throw new NotSupportedException();
+
+    public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+
+    public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+    public override void Flush()
+    {
+    }
+
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+    public override void SetLength(long value) => throw new NotSupportedException();
+
+    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
 }
 
 /// <summary>An in-memory Shoko over a temporary folder.</summary>

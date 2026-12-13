@@ -219,8 +219,10 @@ A scan with more than one batch keeps running in the background; the page
 shows "Batch 3 of 10 written, next at 14:30". **Stop** cancels the remaining
 batches. There is no saved queue: the next scan plans again from what is on
 disk (what was written is "already had"), and its first batch waits until
-the pace allows, counted from the last batch written, also across Stop and a
-Shoko restart. A scan interrupted by a restart is shown as such; press
+the pace allows, counted from the last file written, also across Stop and a
+Shoko restart. A download that fails (no connection, or nothing coming for a
+minute) is listed as failed and the scan goes on; the next scan tries it
+again. A scan interrupted by a restart is shown as such; press
 **Scan library** to go on.
 
 ## Being polite to AnimeThemes
