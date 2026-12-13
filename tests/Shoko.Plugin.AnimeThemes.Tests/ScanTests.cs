@@ -205,6 +205,59 @@ public class ScanTests
         Assert.Contains("already gone", status.Message);
     }
 
+    [Theory]
+    [InlineData(false)] // the managed folder itself is gone
+    [InlineData(true)] // an empty mount point is left
+    public async Task UndoKeepsTheRecordsOfFilesWhoseDriveIsAway(bool mountPoint)
+    {
+        using var h = new Harness();
+        TwoThemes(h);
+        h.Library.AddSeries(100, "Show");
+        h.Fetching();
+        await h.Scan();
+        var id = 500;
+        foreach (var e in h.Ledger.Entries)
+            h.Ledger.Update(e, x => x.ShokoFileID = ++id);
+        var away = h.Library.Drop + ".away";
+        Directory.Move(h.Library.Drop, away);
+        if (mountPoint)
+            Directory.CreateDirectory(h.Library.Drop);
+
+        var status = await h.Undo();
+
+        Assert.Equal(2, h.Ledger.Entries.Count);
+        Assert.Contains("kept the records of 2 it could not find", status.Message);
+
+        // Back: undo removes them.
+        if (mountPoint)
+            Directory.Delete(h.Library.Drop);
+        Directory.Move(away, h.Library.Drop);
+        Assert.Equal(2, (await h.Undo()).Removed);
+        Assert.Empty(h.Ledger.Entries);
+    }
+
+    [Fact]
+    public async Task UndoForgetsFilesWhoseShowsFolderWasDeleted()
+    {
+        using var h = new Harness();
+        TwoThemes(h);
+        h.Library.AddSeries(100, "Show");
+        h.Library.AddSeries(101, "Another Show");
+        h.Fetching();
+        await h.Scan();
+        // Shoko moved them into the show's folder, which the owner deleted later.
+        var id = 500;
+        foreach (var e in h.Ledger.Entries)
+        {
+            File.Delete(e.Path);
+            h.Ledger.Update(e, x => (x.ShokoFileID, x.CurrentPath) = (++id, Path.Combine(h.Library.Root, "anime", "Show", "Credits", Path.GetFileName(e.Path))));
+        }
+
+        await h.Undo();
+
+        Assert.Empty(h.Ledger.Entries);
+    }
+
     [Fact]
     public async Task UndoKeepsRecordsItCannotCheck()
     {
@@ -629,6 +682,8 @@ public class ScanTests
         public Task NotifyNewFile(string absolutePath) => inner.NotifyNewFile(absolutePath);
 
         public LocatedFile? Locate(LedgerEntry entry) => inner.Locate(entry);
+
+        public bool MayStillExist(LedgerEntry entry) => inner.MayStillExist(entry);
 
         public Task Remove(LocatedFile file) => inner.Remove(file);
 

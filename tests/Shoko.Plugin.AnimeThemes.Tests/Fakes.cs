@@ -276,6 +276,11 @@ internal sealed class FakeLibrary : ILibrary, IDisposable
             path => Locations.Where(l => l.Value.Path == path).Select(l => new LocatedFile(l.Value.Path, l.Key)).FirstOrDefault(),
             File.Exists);
 
+    public bool MayStillExist(LedgerEntry entry)
+        => FileLocator.IsAway(
+            entry.ShokoFileID is { } id && Locations.TryGetValue(id, out var l) ? l.Path : entry.CurrentPath ?? entry.Path,
+            [Drop, Path.Combine(Root, "anime")]);
+
     public Task Remove(LocatedFile file)
     {
         if (file.ShokoFileID is { } id)

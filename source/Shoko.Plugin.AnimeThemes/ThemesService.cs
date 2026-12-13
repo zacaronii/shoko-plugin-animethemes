@@ -598,7 +598,7 @@ public sealed class ThemesService
             {
                 RemoveOutcome.Removed => $"You now have your own {theme.Slot}; the plugin's copy was removed.",
                 RemoveOutcome.Gone => $"You now have your own {theme.Slot}; the plugin's copy was already gone.",
-                RemoveOutcome.Unknown => $"You have {theme.Slot}. The plugin could not find its copy, so its record is kept. Rebuild the ledger to match it.",
+                RemoveOutcome.Unknown => $"You have {theme.Slot}. The plugin could not find its copy, so its record is kept. If its drive is not away, rebuild the ledger to match it.",
                 _ => $"You now have your own {theme.Slot}; the plugin's copy was changed since, so it was kept. Remove it by hand if you like.",
             };
             if (outcome is RemoveOutcome.Removed)
@@ -955,7 +955,7 @@ public sealed class ThemesService
         /// <summary>It changed since the plugin wrote it; kept.</summary>
         Changed,
 
-        /// <summary>Not found, and the entry cannot be checked (<see cref="LedgerEntry.CanBeChecked"/>); the record is kept.</summary>
+        /// <summary>Not found, and the entry cannot be checked (<see cref="LedgerEntry.CanBeChecked"/>) or it may still exist (<see cref="ILibrary.MayStillExist"/>); the record is kept.</summary>
         Unknown,
     }
 
@@ -989,7 +989,7 @@ public sealed class ThemesService
 
         SetMessage($"Undo: removed {removed} file(s)" + (gone > 0 ? $", {gone} were already gone" : string.Empty)
             + (kept > 0 ? $", kept {kept} that changed since the plugin wrote them" : string.Empty)
-            + (unknown > 0 ? $", kept the records of {unknown} it could not find (rebuild the ledger to match them)" : string.Empty) + ".");
+            + (unknown > 0 ? $", kept the records of {unknown} it could not find (if a drive is away, undo again once it is back; else rebuild the ledger to match them)" : string.Empty) + ".");
     }
 
     internal async Task<RemoveOutcome> RemoveIfUnchanged(LedgerEntry entry, CancellationToken cancellationToken)
@@ -997,8 +997,8 @@ public sealed class ThemesService
         var located = _library.Locate(entry);
         if (located is null || !File.Exists(located.Path))
         {
-            // Without Shoko's file ID the file may only have moved: never drop the record on a guess.
-            if (!entry.CanBeChecked(File.Exists))
+            // Without Shoko's file ID the file may only have moved, and a drive that is away looks like a deleted file: never drop the record on a guess.
+            if (!entry.CanBeChecked(File.Exists) || _library.MayStillExist(entry))
                 return RemoveOutcome.Unknown;
             _ledger.Remove(entry);
             return RemoveOutcome.Gone;

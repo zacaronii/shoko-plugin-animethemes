@@ -81,8 +81,9 @@ SPDX-License-Identifier: GPL-3.0-only
 Every file the plugin writes is recorded (path, size, SHA-256, the AniDB
 episode) in its ledger (`ledger.json` in the plugin's data folder). **Undo
 all** removes the ones that are unchanged, through Shoko. A record whose
-file the plugin cannot find, and that has no Shoko file ID, is kept: the
-file may only have moved.
+file the plugin cannot find is kept when it has no Shoko file ID (the file
+may only have moved) or when its folder cannot be reached (a drive that is
+away).
 
 ### Fill only
 

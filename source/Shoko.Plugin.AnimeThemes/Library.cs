@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 
 namespace Shoko.Plugin.AnimeThemes;
@@ -90,6 +92,13 @@ public interface ILibrary
     /// <summary>Where a file the plugin wrote is now; see <see cref="FileLocator"/>.</summary>
     LocatedFile? Locate(LedgerEntry entry);
 
+    /// <summary>
+    /// Whether a file the plugin wrote that <see cref="Locate"/> did not find
+    /// may still exist: its place cannot be reached now
+    /// (<see cref="FileLocator.IsAway"/>), or Shoko's ID for it is another file's.
+    /// </summary>
+    bool MayStillExist(LedgerEntry entry);
+
     /// <summary>Removes a file: through Shoko when Shoko knows it, else from disk.</summary>
     Task Remove(LocatedFile file);
 
@@ -127,5 +136,29 @@ public static class FileLocator
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Whether a path cannot be reached, so a file missing there may still
+    /// exist: its folder is gone, and so is (or empty, as a drive that is not
+    /// mounted leaves it) the managed folder that holds it.
+    /// </summary>
+    /// <param name="path">The file's last known path.</param>
+    /// <param name="managedFolders">The paths of Shoko's managed folders.</param>
+    public static bool IsAway(string path, IEnumerable<string> managedFolders)
+    {
+        if (Directory.Exists(Path.GetDirectoryName(path)))
+            return false;
+        var root = managedFolders
+            .Where(f => f.TrimEnd('/', '\\') is { Length: > 0 } folder && path.Length > folder.Length && path.StartsWith(folder, StringComparison.Ordinal) && path[folder.Length] is '/' or '\\')
+            .MaxBy(f => f.Length);
+        try
+        {
+            return root is null || !Directory.Exists(root) || !Directory.EnumerateFileSystemEntries(root).Any();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return true;
+        }
     }
 }
