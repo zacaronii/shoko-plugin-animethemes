@@ -31,6 +31,7 @@ public sealed class LocateTests : IDisposable
         Directory.CreateDirectory(_root);
         _video.SetupGet(v => v.LocalID).Returns(7);
         _video.SetupGet(v => v.ED2K).Returns("E");
+        _video.SetupGet(v => v.Size).Returns(10);
         _video.SetupGet(v => v.Episodes).Returns([]);
         _video.SetupGet(v => v.Files).Returns(() => _files.Values.Select(f => f.Object).ToList());
         _videos.Setup(s => s.GetVideoByID(7)).Returns(_video.Object);
@@ -126,6 +127,51 @@ public sealed class LocateTests : IDisposable
         library.GetSeries();
         Assert.Equal(moved, ledger.Entries[0].CurrentPath);
         Assert.Equal(new LocatedFile(moved, 2), library.Locate(ledger.Entries[0]));
+    }
+
+    [Fact]
+    public void NumbersShokoGaveToAnotherVideoAreNotFollowed()
+    {
+        // Shoko's database was recreated: location 2 of video 7 is the user's own file now, and the plugin's copy is location 9 of video 8.
+        var users = Location(2, "anime/Other/Other - NCOP1.webm");
+        _video.SetupGet(v => v.ED2K).Returns("OTHER");
+        _video.SetupGet(v => v.Size).Returns(99);
+        var moved = Location(9, "anime/Show/Show - Opening 1.webm");
+        var plugins = new Mock<IVideo>();
+        plugins.SetupGet(v => v.LocalID).Returns(8);
+        plugins.SetupGet(v => v.ED2K).Returns("E");
+        plugins.SetupGet(v => v.Size).Returns(10);
+        plugins.SetupGet(v => v.Files).Returns(() => [_files[9].Object]);
+        _files[9].SetupGet(x => x.Video).Returns(plugins.Object);
+        var entry = Entry(Path.Combine(_root, "drop/AnimeThemes/show-OP1.webm"));
+        (entry.ShokoFileID, entry.CurrentPath) = (2, moved);
+        var (library, ledger) = Library(entry);
+
+        Assert.Equal(new LocatedFile(moved, 9), library.Locate(entry));
+        library.GetSeries();
+
+        Assert.Equal((8, 9, moved, "E"), (entry.ShokoVideoID, entry.ShokoFileID, entry.CurrentPath, entry.Ed2k));
+        Assert.False(ledger.IsPluginFile(users));
+    }
+
+    [Fact]
+    public void ARecordWhoseVideoIsNotKnownYetIsLeftAsItIs()
+    {
+        // As above, but the plugin's copy is not imported again yet, and its place is not known.
+        var users = Location(2, "anime/Other/Other - NCOP1.webm");
+        _video.SetupGet(v => v.ED2K).Returns("OTHER");
+        _video.SetupGet(v => v.Size).Returns(99);
+        _videos.Setup(s => s.GetVideoByHashAndSize("E", It.IsAny<long>())).Returns((IVideo?)null);
+        var entry = Entry(Path.Combine(_root, "drop/AnimeThemes/show-OP1.webm"));
+        entry.ShokoFileID = 2;
+        var (library, ledger) = Library(entry);
+
+        library.GetSeries();
+
+        Assert.Null(library.Locate(entry));
+        Assert.True(library.MayStillExist(entry)); // so undo keeps its record
+        Assert.Equal((7, 2, (string?)null, "E"), (entry.ShokoVideoID, entry.ShokoFileID, entry.CurrentPath, entry.Ed2k));
+        Assert.False(ledger.IsPluginFile(users));
     }
 
     /// <summary>Video 7's release came from the plugin, for AnimeThemes video 42 on AniDB 100 episode 1001.</summary>

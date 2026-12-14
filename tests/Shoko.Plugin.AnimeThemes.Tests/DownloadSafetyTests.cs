@@ -108,4 +108,43 @@ public class DownloadSafetyTests
         using var h = new Harness();
         Assert.True(h.Service.FreeSpace(h.Library.Drop) > 0);
     }
+
+    [Fact]
+    public async Task APartialFileOfAKilledDownloadIsRemovedWhenItsThemeIsFetched()
+    {
+        using var h = new Harness();
+        OneTheme(h);
+        var folder = Directory.CreateDirectory(Path.Combine(h.Library.Drop, "AnimeThemes")).FullName;
+        File.WriteAllText(Path.Combine(folder, "show-OP1.webm.0a1b2c3d.part"), "half");
+        string[] others = ["show-OP1.webm.part", "show-OP1.webm.notours1.part", "other-OP1.webm.0a1b2c3d.part"];
+        foreach (var name in others)
+            File.WriteAllText(Path.Combine(folder, name), "someone's");
+
+        await h.Scan();
+
+        Assert.Equal(others.Append("show-OP1.webm").Order(StringComparer.Ordinal), h.DropFiles.Select(f => Path.GetFileName(f)).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task AnAbsurdRetryAfterHoldsRequestsBackForAWhileOnly()
+    {
+        using var h = new Harness();
+        var waits = new List<TimeSpan>();
+        var gate = new RequestGate(() => 90, h.Clock, (span, _) =>
+        {
+            waits.Add(span);
+            h.Clock.Now += span;
+            return Task.CompletedTask;
+        });
+        h.Api.Interjections.Enqueue(() =>
+        {
+            var response = new HttpResponseMessage(System.Net.HttpStatusCode.TooManyRequests);
+            response.Headers.RetryAfter = new(TimeSpan.FromDays(100));
+            return response;
+        });
+
+        await h.Api.Client(gate).FindAsync(AnimeThemesClient.SiteAnidb, [1], TestContext.Current.CancellationToken);
+
+        Assert.Equal(AnimeThemesClient.MaxRetryAfter, Assert.Single(waits));
+    }
 }

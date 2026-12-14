@@ -598,7 +598,7 @@ public sealed class ThemesService
             {
                 RemoveOutcome.Removed => $"You now have your own {theme.Slot}; the plugin's copy was removed.",
                 RemoveOutcome.Gone => $"You now have your own {theme.Slot}; the plugin's copy was already gone.",
-                RemoveOutcome.Unknown => $"You have {theme.Slot}. The plugin could not find its copy, so its record is kept. Rebuild the ledger to match it.",
+                RemoveOutcome.Unknown => $"You have {theme.Slot}. The plugin could not find its copy, so its record is kept. If its drive is not away, rebuild the ledger to match it.",
                 _ => $"You now have your own {theme.Slot}; the plugin's copy was changed since, so it was kept. Remove it by hand if you like.",
             };
             if (outcome is RemoveOutcome.Removed)
@@ -649,6 +649,7 @@ public sealed class ThemesService
 
             lock (_lock)
                 _batch = i + 1;
+            var writtenBefore = written;
             foreach (var (plan, theme) in batches[i])
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -671,6 +672,12 @@ public sealed class ThemesService
                 {
                     written++;
                     theme.Outcome = downloaded ? FetchOutcome.Downloaded : FetchOutcome.Copied;
+
+                    // The pace counts from here already, should the batch be cut short by Stop or a restart.
+                    lock (_lock)
+                        _lastBatchAt = _time.GetUtcNow();
+                    if (written == writtenBefore + 1)
+                        Persist();
                 }
                 else
                 {
@@ -800,6 +807,7 @@ public sealed class ThemesService
             return false;
         }
 
+        RemoveLeftovers(dir, name);
         var temp = target + "." + Guid.NewGuid().ToString("N")[..8] + ".part";
         var overNetwork = false;
         try
@@ -910,6 +918,31 @@ public sealed class ThemesService
         }
     }
 
+    /// <summary>
+    /// Removes the partial files of this very theme that a killed Shoko left:
+    /// the theme's file name, then the eight characters and <c>.part</c> that
+    /// <see cref="FetchOne"/> adds, in the plugin's own folder.
+    /// </summary>
+    private void RemoveLeftovers(string dir, string name)
+    {
+        try
+        {
+            if (!Directory.Exists(dir))
+                return;
+            foreach (var file in Directory.EnumerateFiles(dir, "*.part").ToList())
+            {
+                var rest = Path.GetFileName(file);
+                if (rest.Length == name.Length + 14 && rest.StartsWith(name + ".", StringComparison.Ordinal) && rest[^5] is '.'
+                    && rest.AsSpan(name.Length + 1, 8).IndexOfAnyExcept("0123456789abcdef") < 0)
+                    File.Delete(file);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogDebug(ex, "AnimeThemes: unable to remove partial files in {Folder}.", dir);
+        }
+    }
+
     /// <summary>How removing one of the plugin's files went.</summary>
     internal enum RemoveOutcome
     {
@@ -922,7 +955,7 @@ public sealed class ThemesService
         /// <summary>It changed since the plugin wrote it; kept.</summary>
         Changed,
 
-        /// <summary>Not found, and the entry cannot be checked (<see cref="LedgerEntry.CanBeChecked"/>); the record is kept.</summary>
+        /// <summary>Not found, and the entry cannot be checked (<see cref="LedgerEntry.CanBeChecked"/>) or it may still exist (<see cref="ILibrary.MayStillExist"/>); the record is kept.</summary>
         Unknown,
     }
 
@@ -956,7 +989,7 @@ public sealed class ThemesService
 
         SetMessage($"Undo: removed {removed} file(s)" + (gone > 0 ? $", {gone} were already gone" : string.Empty)
             + (kept > 0 ? $", kept {kept} that changed since the plugin wrote them" : string.Empty)
-            + (unknown > 0 ? $", kept the records of {unknown} it could not find (rebuild the ledger to match them)" : string.Empty) + ".");
+            + (unknown > 0 ? $", kept the records of {unknown} it could not find (if a drive is away, undo again once it is back; else rebuild the ledger to match them)" : string.Empty) + ".");
     }
 
     internal async Task<RemoveOutcome> RemoveIfUnchanged(LedgerEntry entry, CancellationToken cancellationToken)
@@ -964,8 +997,8 @@ public sealed class ThemesService
         var located = _library.Locate(entry);
         if (located is null || !File.Exists(located.Path))
         {
-            // Without Shoko's file ID the file may only have moved: never drop the record on a guess.
-            if (!entry.CanBeChecked(File.Exists))
+            // Without Shoko's file ID the file may only have moved, and a drive that is away looks like a deleted file: never drop the record on a guess.
+            if (!entry.CanBeChecked(File.Exists) || _library.MayStillExist(entry))
                 return RemoveOutcome.Unknown;
             _ledger.Remove(entry);
             return RemoveOutcome.Gone;

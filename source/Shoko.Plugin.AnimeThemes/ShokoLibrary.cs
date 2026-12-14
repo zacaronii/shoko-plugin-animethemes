@@ -111,12 +111,12 @@ public sealed class ShokoLibrary(IMetadataService metadata, IVideoService videos
         {
             try
             {
-                var file = entry.ShokoFileID is { } fileID ? videos.GetVideoFileByID(fileID) : null;
-                if (file is not null && entry.ShokoVideoID is { } known && file.Video is { } owner && owner.LocalID != known)
-                    file = null;
+                var file = RecordedFile(entry);
                 file ??= KnownAt(entry.CurrentPath) ?? KnownAt(entry.Path);
+                if (file?.Video is { } there && !HoldsEntry(there, entry))
+                    file = null; // Another file took its place.
                 var video = file?.Video;
-                video ??= entry.ShokoVideoID is { } id ? videos.GetVideoByID(id) : null;
+                video ??= entry.ShokoVideoID is { } id && videos.GetVideoByID(id) is { } numbered && HoldsEntry(numbered, entry) ? numbered : null;
                 video ??= string.IsNullOrEmpty(entry.Ed2k) ? null : videos.GetVideoByHashAndSize(entry.Ed2k, entry.Size);
                 if (video is null)
                     continue;
@@ -287,6 +287,22 @@ public sealed class ShokoLibrary(IMetadataService metadata, IVideoService videos
         return null;
     }
 
+    /// <summary>
+    /// Whether a video has the content the plugin wrote, by its size and
+    /// hash. Shoko's IDs alone do not tell: Shoko gives them out anew when its
+    /// database is recreated.
+    /// </summary>
+    private static bool HoldsEntry(IVideo video, LedgerEntry entry)
+        => (entry.Size <= 0 || video.Size == entry.Size)
+            && (string.IsNullOrEmpty(entry.Ed2k) || string.IsNullOrEmpty(video.ED2K) || string.Equals(entry.Ed2k, video.ED2K, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The location the entry recorded, when it is still the entry's video's.</summary>
+    private IVideoFile? RecordedFile(LedgerEntry entry)
+        => entry.ShokoFileID is { } id && videos.GetVideoFileByID(id) is { } file
+            && (file.Video is not { } owner || ((entry.ShokoVideoID is not { } known || owner.LocalID == known) && HoldsEntry(owner, entry)))
+            ? file
+            : null;
+
     private IVideoFile? KnownAt(string? path)
         => string.IsNullOrEmpty(path) ? null : videos.GetVideoFileByAbsolutePath(path);
 
@@ -309,12 +325,18 @@ public sealed class ShokoLibrary(IMetadataService metadata, IVideoService videos
     public LocatedFile? Locate(LedgerEntry entry)
         => FileLocator.Locate(
             entry,
-            id => videos.GetVideoFileByID(id) is { } file
-                && (entry.ShokoVideoID is not { } known || file.Video is not { } owner || owner.LocalID == known)
-                ? new LocatedFile(file.Path, file.ID)
-                : null,
+            _ => RecordedFile(entry) is { } file ? new LocatedFile(file.Path, file.ID) : null,
             path => videos.GetVideoFileByAbsolutePath(path) is { } file ? new LocatedFile(file.Path, file.ID) : null,
             File.Exists);
+
+    /// <inheritdoc/>
+    public bool MayStillExist(LedgerEntry entry)
+    {
+        var file = RecordedFile(entry);
+        if (file is null && entry.ShokoFileID is { } id && videos.GetVideoFileByID(id) is not null)
+            return true;
+        return FileLocator.IsAway(file?.Path is { Length: > 0 } path ? path : entry.CurrentPath ?? entry.Path, videos.GetAllManagedFolders().Select(f => f.Path));
+    }
 
     /// <inheritdoc/>
     public async Task Remove(LocatedFile file)

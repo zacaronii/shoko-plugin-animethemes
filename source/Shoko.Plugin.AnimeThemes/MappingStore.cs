@@ -99,6 +99,12 @@ public sealed class MappingStore : IMappingSource
     /// <summary>The name of the download <see cref="HttpClient"/>.</summary>
     public const string HttpClientName = "animethemes-mappings";
 
+    /// <summary>
+    /// The largest mapping file accepted: 64 MB (the file is a few MB). A
+    /// larger download is stopped and the cached copy kept.
+    /// </summary>
+    public const long MaxDownloadBytes = 64L * 1024 * 1024;
+
     private static readonly TimeSpan FailedDownloadBackoff = TimeSpan.FromMinutes(30);
 
     private readonly Func<HttpClient> _http;
@@ -110,6 +116,9 @@ public sealed class MappingStore : IMappingSource
     private readonly TimeProvider _time;
 
     private readonly ILogger _logger;
+
+    /// <summary>How long the download may send nothing before it is given up; tests lower it.</summary>
+    internal TimeSpan StallLimit { get; init; } = StallGuard.Limit;
 
     private readonly SemaphoreSlim _lock = new(1, 1);
 
@@ -157,9 +166,9 @@ public sealed class MappingStore : IMappingSource
             var config = _config();
             var maxAge = TimeSpan.FromHours(Math.Max(1, config.MappingsRefreshHours));
             var file = new FileInfo(_cacheFile);
-            if (file.Exists && now - new DateTimeOffset(file.LastWriteTimeUtc, TimeSpan.Zero) < maxAge)
+            if (file.Exists && now - new DateTimeOffset(file.LastWriteTimeUtc, TimeSpan.Zero) < maxAge && (Known() ?? TryReadFile()) is { } cached)
             {
-                _mappings ??= ReadFile();
+                _mappings = cached;
                 _nextCheck = new DateTimeOffset(file.LastWriteTimeUtc, TimeSpan.Zero) + maxAge;
                 return _mappings;
             }
@@ -172,13 +181,29 @@ public sealed class MappingStore : IMappingSource
                 return _mappings;
             }
 
-            _mappings ??= file.Exists ? ReadFile() : AnimeMappings.Empty;
+            _mappings = Known() ?? (file.Exists ? TryReadFile() : null) ?? AnimeMappings.Empty;
             _nextCheck = now + FailedDownloadBackoff;
             return _mappings;
         }
         finally
         {
             _lock.Release();
+        }
+    }
+
+    private AnimeMappings? Known() => _mappings is { Count: > 0 } ? _mappings : null;
+
+    // The cached copy, or null when it is damaged: it is downloaded again then, however recent it is.
+    private AnimeMappings? TryReadFile()
+    {
+        try
+        {
+            return ReadFile() is { Count: > 0 } mappings ? mappings : null;
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning("AnimeThemes: the cached mappings are unreadable: {Message}", ex.Message);
+            return null;
         }
     }
 
@@ -209,9 +234,28 @@ public sealed class MappingStore : IMappingSource
             }
 
             await using (var target = File.Create(temp))
-                await response.Content.CopyToAsync(target, cancellationToken).ConfigureAwait(false);
+            {
+                await using var source = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+                var chunk = new byte[81920];
+                int read;
+                while ((read = await StallGuard.ReadAsync(source, chunk, StallLimit, cancellationToken).ConfigureAwait(false)) > 0)
+                {
+                    if (target.Length + read > MaxDownloadBytes)
+                    {
+                        _logger.LogWarning("AnimeThemes: the mappings are more than the {Max} bytes allowed; the cached copy is kept.", MaxDownloadBytes);
+                        return false;
+                    }
+
+                    await target.WriteAsync(chunk.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                }
+            }
+
             await using (var check = File.OpenRead(temp))
-                AnimeMappings.Parse(check);
+            {
+                if (AnimeMappings.Parse(check).Count is 0)
+                    throw new JsonException("It holds no mappings.");
+            }
+
             File.Move(temp, _cacheFile, overwrite: true);
             return true;
         }
